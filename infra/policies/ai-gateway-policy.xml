@@ -1,0 +1,159 @@
+<policies>
+    <inbound>
+        <base />
+        <!-- 1. Preserve incoming request body and optional per-request guardrail mode override -->
+        <set-variable name="rawBody" value="@(context.Request.Body.As<string>(preserveContent: true))" />
+        <set-variable name="guardrailModeHeader" value="@(context.Request.Headers.GetValueOrDefault("X-Guardrail-Mode", ""))" />
+
+        <!-- 2. Call Guardrail Evaluation Microservice (Layer 1 pre-filter + Layer 3 Microsoft-Decision-1.1) -->
+        <send-request mode="new" response-variable-name="guardrailResponse" timeout="30" ignore-error="false">
+            <set-url>{{guardrail-api-url}}/v1/guardrails/evaluate</set-url>
+            <set-method>POST</set-method>
+            <set-header name="Content-Type" exists-action="override">
+                <value>application/json</value>
+            </set-header>
+            <set-header name="X-Guardrail-Mode" exists-action="override">
+                <value>@(context.Variables.GetValueOrDefault<string>("guardrailModeHeader", ""))</value>
+            </set-header>
+            <set-body>@((string)context.Variables["rawBody"])</set-body>
+        </send-request>
+
+        <!-- 3. Parse guardrail evaluation result -->
+        <set-variable name="guardrailJson" value="@(((IResponse)context.Variables["guardrailResponse"]).Body.As<JObject>())" />
+        <set-variable name="gCategory" value="@((string)((JObject)context.Variables["guardrailJson"])["category"])" />
+        <set-variable name="gAction" value="@((string)((JObject)context.Variables["guardrailJson"])["action"])" />
+        <set-variable name="gBlocked" value="@((bool)((JObject)context.Variables["guardrailJson"])["blocked"])" />
+        <set-variable name="gConfidence" value="@(((double)((JObject)context.Variables["guardrailJson"])["confidence"]).ToString("F4"))" />
+        <set-variable name="gMode" value="@((string)((JObject)context.Variables["guardrailJson"])["configured_mode"])" />
+        <set-variable name="gReason" value="@((string)((JObject)context.Variables["guardrailJson"])["reason"])" />
+        <set-variable name="gLatencyMs" value="@(((double)((JObject)context.Variables["guardrailJson"])["latency_ms"]).ToString("F2"))" />
+
+        <!-- 4. Short-circuit with OpenAI-compatible 400 content_filter when blocked -->
+        <choose>
+            <when condition="@((bool)context.Variables["gBlocked"])">
+                <return-response>
+                    <set-status code="400" reason="Bad Request" />
+                    <set-header name="Content-Type" exists-action="override">
+                        <value>application/json</value>
+                    </set-header>
+                    <set-header name="X-Guardrail-Category" exists-action="override">
+                        <value>@((string)context.Variables["gCategory"])</value>
+                    </set-header>
+                    <set-header name="X-Guardrail-Action" exists-action="override">
+                        <value>@((string)context.Variables["gAction"])</value>
+                    </set-header>
+                    <set-header name="X-Guardrail-Blocked" exists-action="override">
+                        <value>true</value>
+                    </set-header>
+                    <set-header name="X-Guardrail-Confidence" exists-action="override">
+                        <value>@((string)context.Variables["gConfidence"])</value>
+                    </set-header>
+                    <set-header name="X-Guardrail-Mode" exists-action="override">
+                        <value>@((string)context.Variables["gMode"])</value>
+                    </set-header>
+                    <set-header name="X-Guardrail-Policy" exists-action="override">
+                        <value>{{rai-policy-name}}</value>
+                    </set-header>
+                    <set-header name="X-Guardrail-Latency-Ms" exists-action="override">
+                        <value>@((string)context.Variables["gLatencyMs"])</value>
+                    </set-header>
+                    <set-header name="X-Gateway" exists-action="override">
+                        <value>azure-api-management</value>
+                    </set-header>
+                    <set-body>@{
+                        var err = new JObject(
+                            new JProperty("error", new JObject(
+                                new JProperty("message", $"Prompt blocked by guardrail (category: '{(string)context.Variables["gCategory"]}', confidence: {(string)context.Variables["gConfidence"]})."),
+                                new JProperty("type", "invalid_request_error"),
+                                new JProperty("param", "messages"),
+                                new JProperty("code", "content_filter"),
+                                new JProperty("guardrail", new JObject(
+                                    new JProperty("category", (string)context.Variables["gCategory"]),
+                                    new JProperty("confidence", double.Parse((string)context.Variables["gConfidence"])),
+                                    new JProperty("action", (string)context.Variables["gAction"]),
+                                    new JProperty("blocked", true),
+                                    new JProperty("reason", (string)context.Variables["gReason"])
+                                ))
+                            ))
+                        );
+                        return err.ToString();
+                    }</set-body>
+                </return-response>
+            </when>
+        </choose>
+
+        <!-- 5. Resolve logical model alias -> APIM Backend Pool (seamless model switching) -->
+        <set-variable name="requestedModel" value="@{
+            var body = JObject.Parse((string)context.Variables["rawBody"]);
+            return (string)(body["model"] ?? "edu-tutor");
+        }" />
+        <choose>
+            <when condition="@((string)context.Variables["requestedModel"] == "edu-primary")">
+                <set-backend-service backend-id="backend-gpt-6-luna" />
+            </when>
+            <when condition="@((string)context.Variables["requestedModel"] == "edu-canary")">
+                <set-backend-service backend-id="backend-gpt-6-sol" />
+            </when>
+            <otherwise>
+                <set-backend-service backend-id="pool-edu-tutor" />
+            </otherwise>
+        </choose>
+
+        <!-- 6. Normalize max_tokens -> max_completion_tokens for newer Foundry models -->
+        <set-body>@{
+            var body = JObject.Parse((string)context.Variables["rawBody"]);
+            if (body["max_tokens"] != null && body["max_completion_tokens"] == null) {
+                body["max_completion_tokens"] = body["max_tokens"];
+                body.Remove("max_tokens");
+            }
+            return body.ToString();
+        }</set-body>
+
+        <!-- 7. Rewrite URI to Foundry chat completions + authenticate with APIM Managed Identity -->
+        <rewrite-uri template="/chat/completions?api-version={{openai-api-version}}" copy-unmatched-params="false" />
+        <authentication-managed-identity resource="https://cognitiveservices.azure.com" />
+
+        <!-- 8. Attach Layer 2 custom Foundry RAI Policy header -->
+        <set-header name="x-policy-id" exists-action="override">
+            <value>{{rai-policy-name}}</value>
+        </set-header>
+        <!-- Remove client-only headers before forwarding to Foundry -->
+        <set-header name="api-key" exists-action="delete" />
+        <set-header name="X-Guardrail-Mode" exists-action="delete" />
+    </inbound>
+    <backend>
+        <retry condition="@(context.Response.StatusCode == 429 || context.Response.StatusCode >= 500)" count="2" interval="1" first-fast-retry="true">
+            <forward-request buffer-request-body="true" />
+        </retry>
+    </backend>
+    <outbound>
+        <base />
+        <set-header name="X-Guardrail-Category" exists-action="override">
+            <value>@((string)context.Variables["gCategory"])</value>
+        </set-header>
+        <set-header name="X-Guardrail-Action" exists-action="override">
+            <value>@((string)context.Variables["gAction"])</value>
+        </set-header>
+        <set-header name="X-Guardrail-Blocked" exists-action="override">
+            <value>false</value>
+        </set-header>
+        <set-header name="X-Guardrail-Confidence" exists-action="override">
+            <value>@((string)context.Variables["gConfidence"])</value>
+        </set-header>
+        <set-header name="X-Guardrail-Mode" exists-action="override">
+            <value>@((string)context.Variables["gMode"])</value>
+        </set-header>
+        <set-header name="X-Guardrail-Policy" exists-action="override">
+            <value>{{rai-policy-name}}</value>
+        </set-header>
+        <set-header name="X-Guardrail-Latency-Ms" exists-action="override">
+            <value>@((string)context.Variables["gLatencyMs"])</value>
+        </set-header>
+        <set-header name="X-Gateway" exists-action="override">
+            <value>azure-api-management</value>
+        </set-header>
+    </outbound>
+    <on-error>
+        <base />
+    </on-error>
+</policies>

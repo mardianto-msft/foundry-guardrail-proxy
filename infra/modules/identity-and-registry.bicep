@@ -69,3 +69,4 @@ output containerRegistryName string = acr.name
 output containerRegistryLoginServer string = acr.properties.loginServer
 output containerAppsEnvId string = containerAppsEnv.id
 output containerAppsEnvName string = containerAppsEnv.name
+output logAnalyticsId string = logAnalytics.id

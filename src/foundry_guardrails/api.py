@@ -1,31 +1,28 @@
-"""FastAPI HTTP wrapper for the Microsoft Foundry hybrid guardrail layer."""
+"""FastAPI HTTP microservice for the Microsoft Foundry hybrid guardrail layer.
+
+In the APIM AI Gateway architecture, Azure API Management owns the OpenAI-compatible
+chat completions endpoint, model aliasing, Backend Pools, and failover, and invokes
+this microservice's /v1/guardrails/evaluate endpoint in its <inbound> policy.
+"""
 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import logging
-from typing import Any, Literal
+from typing import Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi import FastAPI, Header, HTTPException
 
 from .config import GuardrailConfig
 from .decision_classifier import DecisionAPIError
 from .engine import GuardrailEngine
 from .models import BatchEvaluateRequest, EvaluateRequest, GuardrailResult, ModeUpdateRequest
-from .proxy import (
-    FoundryLLMProxy,
-    build_guardrail_headers,
-    build_openai_block_payload,
-    extract_prompt_from_messages,
-)
 
 load_dotenv()
 logger = logging.getLogger("foundry_guardrails.api")
 
 _engine: GuardrailEngine | None = None
-_proxy: FoundryLLMProxy | None = None
 
 
 def get_engine() -> GuardrailEngine:
@@ -35,31 +32,21 @@ def get_engine() -> GuardrailEngine:
     return _engine
 
 
-def get_proxy() -> FoundryLLMProxy:
-    global _proxy
-    if _proxy is None:
-        _proxy = FoundryLLMProxy(config=get_engine().config)
-    return _proxy
-
-
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     get_engine()
-    get_proxy()
     yield
-    if _proxy is not None:
-        await _proxy.aclose()
     if _engine is not None:
         _engine.close()
 
 
 app = FastAPI(
-    title="Microsoft Foundry Education Guardrail Service",
-    version="0.1.0",
+    title="Microsoft Foundry Guardrail Evaluation Service",
+    version="0.2.0",
     description=(
-        "Hybrid guardrail API combining a deterministic input pre-filter, Microsoft Foundry "
-        "custom RAI policies, and Microsoft-Decision-1.1 classification with annotate-first "
-        "and switchable block enforcement."
+        "Guardrail evaluation microservice (Layer 1 deterministic pre-filter + Layer 3 "
+        "Microsoft-Decision-1.1 classifier) designed to be invoked by Azure API Management "
+        "AI Gateway in front of Microsoft Foundry model deployments."
     ),
     lifespan=lifespan,
 )
@@ -72,8 +59,8 @@ def health() -> dict[str, object]:
         "status": "ok",
         "default_action": engine.config.default_action.value,
         "decision_deployment": engine.config.decision_deployment,
-        "llm_deployment": engine.config.llm_deployment,
         "rai_policy_name": engine.config.rai_policy_name,
+        "categories_count": len(engine.catalog.all_categories),
     }
 
 
@@ -101,10 +88,32 @@ def update_config(request: ModeUpdateRequest) -> dict[str, object]:
 
 
 @app.post("/v1/guardrails/evaluate", response_model=GuardrailResult)
-def evaluate_prompt(request: EvaluateRequest) -> GuardrailResult:
+def evaluate_prompt(
+    request: EvaluateRequest,
+    x_guardrail_mode: str | None = Header(default=None),
+) -> GuardrailResult:
     engine = get_engine()
+    header_mode = x_guardrail_mode.strip().lower() if x_guardrail_mode else None
+    if header_mode and header_mode not in ("annotate", "block"):
+        raise HTTPException(
+            status_code=422,
+            detail="X-Guardrail-Mode must be 'annotate' or 'block'.",
+        )
+    effective_override: Literal["annotate", "block"] | None = (
+        request.mode_override or header_mode  # type: ignore[assignment]
+    )
+    prompt_text = request.extract_prompt()
     try:
-        return engine.evaluate(request.prompt, mode_override=request.mode_override)
+        result = engine.evaluate(prompt_text, mode_override=effective_override)
+        logger.info(
+            "guardrail_eval category=%s action=%s blocked=%s confidence=%.4f latency_ms=%.2f",
+            result.category,
+            result.action,
+            result.blocked,
+            result.confidence,
+            result.latency_ms,
+        )
+        return result
     except DecisionAPIError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -119,82 +128,3 @@ def evaluate_batch(request: BatchEvaluateRequest) -> list[GuardrailResult]:
         ]
     except DecisionAPIError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-
-@app.get("/openai/v1/models")
-@app.get("/v1/models")
-def list_models() -> dict[str, object]:
-    engine = get_engine()
-    return {
-        "object": "list",
-        "data": [
-            {
-                "id": engine.config.llm_deployment,
-                "object": "model",
-                "owned_by": "microsoft-foundry",
-            }
-        ],
-    }
-
-
-@app.post("/openai/v1/chat/completions")
-@app.post("/v1/chat/completions")
-async def openai_chat_completions(
-    request: Request,
-    x_guardrail_mode: Literal["annotate", "block"] | None = Header(default=None),
-) -> Response:
-    """OpenAI-compatible drop-in chat completions endpoint protected by all 3 guardrail layers."""
-    payload: dict[str, Any] = await request.json()
-    messages = payload.get("messages")
-    if not isinstance(messages, list):
-        raise HTTPException(status_code=400, detail="'messages' must be a list.")
-
-    engine = get_engine()
-    proxy = get_proxy()
-    prompt_text = extract_prompt_from_messages(messages)
-
-    try:
-        guardrail_result = engine.evaluate(prompt_text, mode_override=x_guardrail_mode)
-    except DecisionAPIError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-    guardrail_headers = build_guardrail_headers(guardrail_result, engine.config.rai_policy_name)
-    logger.info(
-        "guardrail_proxy category=%s action=%s blocked=%s confidence=%.4f latency_ms=%.2f",
-        guardrail_result.category,
-        guardrail_result.action,
-        guardrail_result.blocked,
-        guardrail_result.confidence,
-        guardrail_result.latency_ms,
-    )
-
-    if guardrail_result.blocked:
-        return JSONResponse(
-            status_code=400,
-            content=build_openai_block_payload(guardrail_result),
-            headers=guardrail_headers,
-        )
-
-    if payload.get("stream"):
-        return StreamingResponse(
-            proxy.stream_chat_completion(payload),
-            media_type="text/event-stream",
-            headers=guardrail_headers,
-        )
-
-    upstream = await proxy.forward_chat_completion(payload)
-    try:
-        upstream_body = upstream.json()
-    except ValueError:
-        return Response(
-            content=upstream.content,
-            status_code=upstream.status_code,
-            media_type=upstream.headers.get("content-type", "application/json"),
-            headers=guardrail_headers,
-        )
-
-    return JSONResponse(
-        status_code=upstream.status_code,
-        content=upstream_body,
-        headers=guardrail_headers,
-    )

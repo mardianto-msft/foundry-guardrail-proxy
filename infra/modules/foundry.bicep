@@ -13,11 +13,17 @@ param raiPolicyName string = 'edu-guardrail-policy'
 @description('Deployment name for Microsoft-Decision-1.1')
 param decisionDeploymentName string = 'guardrail-decision-1-1'
 
-@description('Deployment name for backend chat LLM')
+@description('Deployment name for primary backend chat LLM')
 param llmDeploymentName string = 'gpt-6-luna'
 
-@description('Backend chat LLM model version')
+@description('Primary backend chat LLM model version')
 param llmModelVersion string = '2026-09-22'
+
+@description('Deployment name for secondary/canary backend chat LLM')
+param secondaryLlmDeploymentName string = 'gpt-6-sol'
+
+@description('Secondary backend chat LLM model version')
+param secondaryLlmModelVersion string = '2026-09-22'
 
 resource foundryAccount 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
   name: accountName
@@ -151,9 +157,30 @@ resource llmDeployment 'Microsoft.CognitiveServices/accounts/deployments@2025-06
   ]
 }
 
+resource secondaryLlmDeployment 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = {
+  parent: foundryAccount
+  name: secondaryLlmDeploymentName
+  sku: {
+    name: 'GlobalStandard'
+    capacity: 50
+  }
+  properties: {
+    model: {
+      format: 'OpenAI'
+      name: secondaryLlmDeploymentName
+      version: secondaryLlmModelVersion
+    }
+    raiPolicyName: raiPolicy.name
+  }
+  dependsOn: [
+    llmDeployment
+  ]
+}
+
 output accountId string = foundryAccount.id
 output accountName string = foundryAccount.name
 output endpoint string = foundryAccount.properties.endpoint
 output raiPolicyName string = raiPolicy.name
 output decisionDeploymentName string = decisionDeployment.name
 output llmDeploymentName string = llmDeployment.name
+output secondaryLlmDeploymentName string = secondaryLlmDeployment.name

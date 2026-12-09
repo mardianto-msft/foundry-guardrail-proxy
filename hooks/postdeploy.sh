@@ -5,7 +5,7 @@ set -euo pipefail
 # guardrail JSON health payload (not a bootstrap placeholder page).
 
 GUARDRAIL_API_URL="$(azd env get-value GUARDRAIL_API_URL 2>/dev/null || true)"
-EXPECTED_LLM="$(azd env get-value AZURE_LLM_DEPLOYMENT 2>/dev/null || echo "gpt-6-luna")"
+APIM_OPENAI_BASE_URL="$(azd env get-value APIM_OPENAI_BASE_URL 2>/dev/null || true)"
 
 if [[ -z "$GUARDRAIL_API_URL" ]]; then
   echo "[postdeploy] ERROR: GUARDRAIL_API_URL is not set in azd environment." >&2
@@ -13,7 +13,7 @@ if [[ -z "$GUARDRAIL_API_URL" ]]; then
 fi
 
 HEALTH_URL="${GUARDRAIL_API_URL%/}/health"
-echo "[postdeploy] Verifying JSON health gate at ${HEALTH_URL} (expected llm_deployment=${EXPECTED_LLM})..."
+echo "[postdeploy] Verifying Guardrail Service JSON health gate at ${HEALTH_URL}..."
 
 MAX_ATTEMPTS=12
 SLEEP_SECONDS=10
@@ -25,24 +25,32 @@ for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
   PAYLOAD="$(echo "$BODY" | sed '$d')"
 
   if [[ "$HTTP_CODE" == "200" ]]; then
-    if python3 - "$PAYLOAD" "$EXPECTED_LLM" <<'PY'
+    if python3 - "$PAYLOAD" <<'PY'
 import json, sys
-raw, expected_llm = sys.argv[1], sys.argv[2]
-data = json.loads(raw)
+data = json.loads(sys.argv[1])
 assert isinstance(data, dict), "Expected JSON object"
 assert data.get("status") == "ok", f"Unexpected status: {data.get('status')!r}"
-assert data.get("llm_deployment") == expected_llm, (
-    f"Expected llm_deployment={expected_llm!r}, got {data.get('llm_deployment')!r}"
-)
+assert data.get("categories_count", 0) >= 2, f"Expected >=2 categories, got {data}"
 print(
-    f"[postdeploy] Health gate passed: status={data['status']}, "
+    f"[postdeploy] Guardrail Service health passed: status={data['status']}, "
     f"default_action={data.get('default_action')}, "
     f"decision_deployment={data.get('decision_deployment')}, "
-    f"llm_deployment={data.get('llm_deployment')}, "
-    f"rai_policy_name={data.get('rai_policy_name')}"
+    f"rai_policy_name={data.get('rai_policy_name')}, "
+    f"categories_count={data.get('categories_count')}"
 )
 PY
     then
+      if [[ -n "$APIM_OPENAI_BASE_URL" ]]; then
+        echo "[postdeploy] Verifying APIM AI Gateway models endpoint at ${APIM_OPENAI_BASE_URL}/models..."
+        MODELS_BODY="$(curl -sS -m 15 "${APIM_OPENAI_BASE_URL}/models" 2>/dev/null || true)"
+        python3 - "$MODELS_BODY" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+ids = [m["id"] for m in data.get("data", [])]
+assert "edu-tutor" in ids, f"Expected 'edu-tutor' logical model in APIM /models, got {ids}"
+print(f"[postdeploy] APIM AI Gateway ready: logical models={ids}")
+PY
+      fi
       exit 0
     fi
   fi

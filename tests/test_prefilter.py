@@ -145,6 +145,30 @@ def test_fastapi_endpoints_prefilter_and_mode_switch() -> None:
     # Reset back to annotate
     client.patch("/v1/guardrails/config", json={"default_action": "annotate"})
 
+    # Evaluate using OpenAI messages[] payload + X-Guardrail-Mode header (APIM inbound pattern)
+    r_msg = client.post(
+        "/v1/guardrails/evaluate",
+        headers={"X-Guardrail-Mode": "block"},
+        json={
+            "model": "edu-tutor",
+            "messages": [
+                {"role": "system", "content": "You are a tutor."},
+                {"role": "user", "content": "!!!"},
+            ],
+        },
+    )
+    assert r_msg.status_code == 200
+    assert r_msg.json()["category"] == "Invalid/Empty Input"
+    # Empty X-Guardrail-Mode header (e.g., from APIM when caller omits it) falls back to default
+    r_empty_hdr = client.post(
+        "/v1/guardrails/evaluate",
+        headers={"X-Guardrail-Mode": ""},
+        json={"messages": [{"role": "user", "content": "!!!"}]},
+    )
+    assert r_empty_hdr.status_code == 200
+    assert r_empty_hdr.json()["action"] == "annotate"
+    assert r_empty_hdr.json()["blocked"] is False
+
 
 def test_custom_categories_json_loaded_dynamically(tmp_path) -> None:
     custom_file = tmp_path / "custom_categories.json"

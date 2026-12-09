@@ -34,10 +34,31 @@ class GuardrailResult(BaseModel):
 
 
 class EvaluateRequest(BaseModel):
-    """HTTP request payload for evaluating a single prompt."""
+    """HTTP request payload for evaluating a single prompt or OpenAI messages array."""
 
-    prompt: str
+    prompt: str | None = None
+    messages: list[dict[str, Any]] | None = None
     mode_override: Literal["annotate", "block"] | None = None
+
+    def extract_prompt(self) -> str:
+        """Return explicit prompt text or extract the latest user message from messages[]."""
+        if self.prompt is not None:
+            return self.prompt
+        if self.messages:
+            for msg in reversed(self.messages):
+                if msg.get("role") != "user":
+                    continue
+                content = msg.get("content", "")
+                if isinstance(content, str):
+                    return content
+                if isinstance(content, list):
+                    parts = [
+                        str(part.get("text", ""))
+                        for part in content
+                        if isinstance(part, dict) and part.get("type") == "text"
+                    ]
+                    return "\n".join(parts)
+        return ""
 
 
 class BatchEvaluateRequest(BaseModel):

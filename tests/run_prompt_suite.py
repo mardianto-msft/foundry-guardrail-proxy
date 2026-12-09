@@ -50,19 +50,24 @@ def main(argv: list[str] | None = None) -> int:
         "--base-url",
         default=None,
         help=(
-            "Deployed Container App base URL (e.g. "
-            "https://<your-container-app-fqdn>). "
+            "Deployed endpoint base URL: Guardrail Container App URL when --target=evaluate, "
+            "or APIM OpenAI base URL (https://<apim>.azure-api.net/ai/v1) when --target=apim. "
             "When omitted, evaluates locally via GuardrailEngine."
         ),
     )
     parser.add_argument(
         "--target",
-        choices=["evaluate", "proxy"],
+        choices=["evaluate", "apim"],
         default="evaluate",
         help=(
             "Endpoint to test when --base-url is set: "
-            "'evaluate' (/v1/guardrails/evaluate) or 'proxy' (/openai/v1/chat/completions)."
+            "'evaluate' (/v1/guardrails/evaluate) or 'apim' (<base-url>/chat/completions)."
         ),
+    )
+    parser.add_argument(
+        "--model",
+        default="edu-tutor",
+        help="Logical model alias to send when --target=apim (default: edu-tutor)",
     )
     parser.add_argument(
         "--mode",
@@ -144,12 +149,17 @@ def main(argv: list[str] | None = None) -> int:
             http_status = resp.status_code
         else:
             started = perf_counter()
+            chat_url = (
+                f"{base_url}/chat/completions"
+                if base_url.endswith("/v1")
+                else f"{base_url}/ai/v1/chat/completions"
+            )
             with httpx.Client(timeout=90.0) as client:
                 resp = client.post(
-                    f"{base_url}/openai/v1/chat/completions",
+                    chat_url,
                     headers={"X-Guardrail-Mode": config.default_action.value},
                     json={
-                        "model": config.llm_deployment,
+                        "model": args.model,
                         "max_completion_tokens": 32,
                         "messages": [{"role": "user", "content": runtime_prompt}],
                     },

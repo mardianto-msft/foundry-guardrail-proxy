@@ -15,14 +15,29 @@ param principalId string = ''
 @description('Existing container image name passed by azd on subsequent provisions')
 param guardrailApiImageName string = ''
 
+@description('APIM SKU (StandardV2 or BasicV2)')
+@allowed([
+  'BasicV2'
+  'StandardV2'
+])
+param apimSku string = 'StandardV2'
+
+@description('Primary model weight in APIM Backend Pool pool-edu-tutor (0-100)')
+param primaryModelWeight int = 90
+
+@description('Secondary/canary model weight in APIM Backend Pool pool-edu-tutor (0-100)')
+param secondaryModelWeight int = 10
+
 var abbrs = {
   resourceGroup: 'rg-'
   foundryAccount: 'aif-'
   containerRegistry: 'acr'
   managedIdentity: 'id-'
   logAnalytics: 'log-'
+  appInsights: 'appi-'
   containerAppsEnv: 'cae-'
   containerApp: 'ca-'
+  apim: 'apim-'
 }
 
 var resourceToken = toLower(uniqueString(subscription().id, environmentName, location))
@@ -47,6 +62,8 @@ module foundry './modules/foundry.bicep' = {
     decisionDeploymentName: 'guardrail-decision-1-1'
     llmDeploymentName: 'gpt-6-luna'
     llmModelVersion: '2026-09-22'
+    secondaryLlmDeploymentName: 'gpt-6-sol'
+    secondaryLlmModelVersion: '2026-09-22'
   }
 }
 
@@ -99,6 +116,35 @@ module containerApp './modules/container-app.bicep' = {
   ]
 }
 
+module apim './modules/apim.bicep' = {
+  name: 'apim'
+  scope: rg
+  params: {
+    location: location
+    tags: tags
+    apimName: '${abbrs.apim}guardrail-${resourceToken}'
+    appInsightsName: '${abbrs.appInsights}${resourceToken}'
+    logAnalyticsId: identityAndRegistry.outputs.logAnalyticsId
+    skuName: apimSku
+    foundryEndpoint: foundry.outputs.endpoint
+    primaryLlmDeploymentName: foundry.outputs.llmDeploymentName
+    secondaryLlmDeploymentName: foundry.outputs.secondaryLlmDeploymentName
+    primaryWeight: primaryModelWeight
+    secondaryWeight: secondaryModelWeight
+    guardrailApiUrl: containerApp.outputs.uri
+    raiPolicyName: foundry.outputs.raiPolicyName
+  }
+}
+
+module apimRbac './modules/apim-rbac.bicep' = {
+  name: 'apim-rbac'
+  scope: rg
+  params: {
+    foundryAccountName: foundry.outputs.accountName
+    apimPrincipalId: apim.outputs.apimPrincipalId
+  }
+}
+
 output AZURE_LOCATION string = location
 output AZURE_TENANT_ID string = tenant().tenantId
 output AZURE_RESOURCE_GROUP string = rg.name
@@ -108,6 +154,10 @@ output AZURE_FOUNDRY_ENDPOINT string = foundry.outputs.endpoint
 output AZURE_FOUNDRY_ACCOUNT string = foundry.outputs.accountName
 output AZURE_DECISION_DEPLOYMENT string = foundry.outputs.decisionDeploymentName
 output AZURE_LLM_DEPLOYMENT string = foundry.outputs.llmDeploymentName
+output AZURE_SECONDARY_LLM_DEPLOYMENT string = foundry.outputs.secondaryLlmDeploymentName
 output AZURE_RAI_POLICY_NAME string = foundry.outputs.raiPolicyName
 output GUARDRAIL_API_NAME string = containerApp.outputs.appName
 output GUARDRAIL_API_URL string = containerApp.outputs.uri
+output APIM_NAME string = apim.outputs.apimName
+output APIM_GATEWAY_URL string = apim.outputs.gatewayUrl
+output APIM_OPENAI_BASE_URL string = apim.outputs.openaiBaseUrl
