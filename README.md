@@ -15,7 +15,7 @@ A three-layer hybrid guardrail solution fronted by **Azure API Management (AI Ga
    - [Deploy to Azure with AZD](#deploy-to-azure-with-azd)
    - [Local Development Setup](#local-development-setup)
 3. [Usage Instructions](#3-usage-instructions)
-   - [OpenAI / AzureOpenAI SDK Drop-in Integration](#openai--azureopenai-sdk-drop-in-integration)
+   - [AzureOpenAI / OpenAI SDK Drop-in Integration](#azureopenai--openai-sdk-drop-in-integration)
    - [Quick cURL Examples](#quick-curl-examples)
    - [Seamless Model Switching in APIM](#seamless-model-switching-in-apim)
    - [Switching Between Annotate and Block Modes](#switching-between-annotate-and-block-modes)
@@ -108,26 +108,26 @@ Authentication uses **Microsoft Entra ID** (`DefaultAzureCredential` via `az log
 
 ## 3. Usage Instructions
 
-### OpenAI / AzureOpenAI SDK Drop-in Integration
+### AzureOpenAI / OpenAI SDK Drop-in Integration
 
-Point any OpenAI-compatible client (`OpenAI`, `AzureOpenAI`, LangChain, Semantic Kernel) at the **APIM AI Gateway** `/ai/v1` base URL using the logical model alias `edu-tutor`:
+Point any OpenAI-compatible client (`AzureOpenAI`, `OpenAI`, LangChain, Semantic Kernel) at the **APIM AI Gateway** `/ai/v1` base URL using the logical model alias `edu-tutor`:
 
 ```python
-from openai import OpenAI
-# Or use AzureOpenAI (all client.chat.completions.* calls below are identical):
-# from openai import AzureOpenAI
+from openai import AzureOpenAI
+# Or use the standard OpenAI client (all client.chat.completions.* calls below are identical):
+# from openai import OpenAI
 
-client = OpenAI(
+# Pass base_url (instead of azure_endpoint) so requests target APIM's /ai/v1/chat/completions route directly:
+client = AzureOpenAI(
     base_url="https://<your-apim-name>.azure-api.net/ai/v1",
     api_key="unused-apim-managed-identity-handles-auth",
+    api_version="2024-10-21",
 )
 
-# Equivalent AzureOpenAI client initialization (pass base_url instead of azure_endpoint
-# so requests target APIM's /ai/v1/chat/completions route directly):
-# client = AzureOpenAI(
+# Equivalent standard OpenAI client initialization:
+# client = OpenAI(
 #     base_url="https://<your-apim-name>.azure-api.net/ai/v1",
 #     api_key="unused-apim-managed-identity-handles-auth",
-#     api_version="2024-10-21",
 # )
 
 # 1. Default annotate mode: APIM evaluates guardrails, then routes to pool-edu-tutor (90% gpt-6-luna / 10% gpt-6-sol)
