@@ -1,4 +1,4 @@
-"""Layer 2: Microsoft Foundry RAI Policy (Guardrail) ARM REST client."""
+"""Layer 3: Microsoft Foundry RAI Policy (Guardrail) ARM REST client."""
 
 from __future__ import annotations
 

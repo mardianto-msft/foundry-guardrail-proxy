@@ -17,8 +17,8 @@ class GuardrailEngine:
     """Three-layer hybrid guardrail engine for AI prompts.
 
     Layer 1: Deterministic pre-filter (Invalid/Empty Input) — <1ms, zero API cost.
-    Layer 2: Microsoft Foundry custom RAI Policy (built-in Content Safety + Prompt Shields).
-    Layer 3: Microsoft-Decision-1.1 semantic classifier across configured JSON categories.
+    Layer 2: Microsoft-Decision-1.1 semantic classifier across configured JSON categories.
+    Layer 3: Microsoft Foundry custom RAI Policy (built-in Content Safety + Prompt Shields).
     """
 
     def __init__(
@@ -85,7 +85,10 @@ class GuardrailEngine:
                 f"({prefilter_finding.details.get('reason', 'invalid_input')})."
             )
         else:
-            # Layer 2: Record active Foundry RAI policy configuration (enforced on Foundry calls)
+            # Layer 2: Microsoft-Decision-1.1 calibrated semantic classification
+            decision_finding, all_scores = self.classifier.classify(prompt)
+            layers.append(decision_finding)
+            # Layer 3: Record active Foundry RAI policy configuration (enforced on Foundry calls)
             layers.append(
                 LayerFinding(
                     layer="foundry_rai",
@@ -96,9 +99,6 @@ class GuardrailEngine:
                     },
                 )
             )
-            # Layer 3: Microsoft-Decision-1.1 calibrated semantic classification
-            decision_finding, all_scores = self.classifier.classify(prompt)
-            layers.append(decision_finding)
             fallback_category = next(iter(self.catalog.categories))
             category = decision_finding.category or fallback_category
             confidence = decision_finding.confidence or 0.0

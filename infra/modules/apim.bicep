@@ -45,7 +45,7 @@ param secondaryWeight int = 10
 param guardrailApiUrl string
 
 @description('Custom Foundry RAI policy name')
-param raiPolicyName string = 'edu-guardrail-policy'
+param raiPolicyName string = 'custom-guardrail-policy'
 
 @description('Azure OpenAI API version')
 param openaiApiVersion string = '2024-10-21'

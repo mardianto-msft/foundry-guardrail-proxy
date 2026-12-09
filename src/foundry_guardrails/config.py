@@ -27,7 +27,7 @@ class GuardrailConfig(BaseModel):
     subscription_id: str = ""
     resource_group: str = ""
     foundry_account: str = ""
-    rai_policy_name: str = "edu-guardrail-policy"
+    rai_policy_name: str = "custom-guardrail-policy"
     rai_api_version: str = "2025-06-01"
 
     # Default behavior is "annotate" so developers can inspect annotations first,
@@ -63,7 +63,7 @@ class GuardrailConfig(BaseModel):
             subscription_id=os.getenv("AZURE_SUBSCRIPTION_ID", ""),
             resource_group=os.getenv("AZURE_RESOURCE_GROUP", ""),
             foundry_account=os.getenv("AZURE_FOUNDRY_ACCOUNT", ""),
-            rai_policy_name=os.getenv("AZURE_RAI_POLICY_NAME", "edu-guardrail-policy"),
+            rai_policy_name=os.getenv("AZURE_RAI_POLICY_NAME", "custom-guardrail-policy"),
             default_action=default_action,
             category_actions=category_actions,
             confidence_threshold=float(os.getenv("GUARDRAIL_CONFIDENCE_THRESHOLD", "0.50")),

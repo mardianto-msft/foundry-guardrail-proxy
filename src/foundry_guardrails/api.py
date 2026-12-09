@@ -44,7 +44,7 @@ app = FastAPI(
     title="Microsoft Foundry Guardrail Evaluation Service",
     version="0.2.0",
     description=(
-        "Guardrail evaluation microservice (Layer 1 deterministic pre-filter + Layer 3 "
+        "Guardrail evaluation microservice (Layer 1 deterministic pre-filter + Layer 2 "
         "Microsoft-Decision-1.1 classifier) designed to be invoked by Azure API Management "
         "AI Gateway in front of Microsoft Foundry model deployments."
     ),

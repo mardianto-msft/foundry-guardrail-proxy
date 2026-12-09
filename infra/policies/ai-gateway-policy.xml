@@ -5,7 +5,7 @@
         <set-variable name="rawBody" value="@(context.Request.Body.As<string>(preserveContent: true))" />
         <set-variable name="guardrailModeHeader" value="@(context.Request.Headers.GetValueOrDefault("X-Guardrail-Mode", ""))" />
 
-        <!-- 2. Call Guardrail Evaluation Microservice (Layer 1 pre-filter + Layer 3 Microsoft-Decision-1.1) -->
+        <!-- 2. Call Guardrail Evaluation Microservice (Layer 1 pre-filter + Layer 2 Microsoft-Decision-1.1) -->
         <send-request mode="new" response-variable-name="guardrailResponse" timeout="30" ignore-error="false">
             <set-url>{{guardrail-api-url}}/v1/guardrails/evaluate</set-url>
             <set-method>POST</set-method>
@@ -113,7 +113,7 @@
         <rewrite-uri template="/chat/completions?api-version={{openai-api-version}}" copy-unmatched-params="false" />
         <authentication-managed-identity resource="https://cognitiveservices.azure.com" />
 
-        <!-- 8. Attach Layer 2 custom Foundry RAI Policy header -->
+        <!-- 8. Attach Layer 3 custom Foundry RAI Policy header -->
         <set-header name="x-policy-id" exists-action="override">
             <value>{{rai-policy-name}}</value>
         </set-header>

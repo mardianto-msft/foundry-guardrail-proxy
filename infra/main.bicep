@@ -58,7 +58,7 @@ module foundry './modules/foundry.bicep' = {
     location: location
     tags: tags
     accountName: '${abbrs.foundryAccount}${resourceToken}'
-    raiPolicyName: 'edu-guardrail-policy'
+    raiPolicyName: 'custom-guardrail-policy'
     decisionDeploymentName: 'guardrail-decision-1-1'
     llmDeploymentName: 'gpt-6-luna'
     llmModelVersion: '2026-09-22'

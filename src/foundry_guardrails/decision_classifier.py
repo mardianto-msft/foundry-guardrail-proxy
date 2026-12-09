@@ -1,4 +1,4 @@
-"""Layer 3: Microsoft-Decision-1.1 semantic guardrail classifier."""
+"""Layer 2: Microsoft-Decision-1.1 semantic guardrail classifier."""
 
 from __future__ import annotations
 

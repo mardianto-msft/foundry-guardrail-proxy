@@ -33,34 +33,13 @@ A three-layer hybrid guardrail solution fronted by **Azure API Management (AI Ga
 
 ### Hybrid 3-Layer + APIM AI Gateway Flow
 
-```text
-Application / OpenAI SDK  (POST https://<apim>.azure-api.net/ai/v1/chat/completions)
-       │                   model: "edu-tutor" (logical alias — never changes!)
-       ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│ Azure API Management (Standard v2 AI Gateway)                           │
-│  1. <inbound> Call Guardrail Microservice (/v1/guardrails/evaluate)     │
-│     • Layer 1: Deterministic Pre-filter (Invalid/Empty Input, <1 ms)    │
-│     • Layer 3: Microsoft-Decision-1.1 (calibrated semantic scoring)     │
-│  2. <inbound> If blocked == true -> return HTTP 400 content_filter      │
-│  3. <inbound> Resolve logical alias -> APIM Backend Pool                │
-│     • Normalize max_tokens -> max_completion_tokens                     │
-│     • Authenticate to Foundry via APIM Managed Identity                 │
-│     • Inject x-policy-id: edu-guardrail-policy (Layer 2 RAI Policy)     │
-│  4. <outbound> Stamp X-Guardrail-* headers & log to App Insights        │
-└──────────────────┬──────────────────────────────────┬───────────────────┘
-                   │ Priority 1 (90% weight)          │ Priority 1 (10% weight)
-                   │ Circuit breaker: 429 / 5xx       │ Circuit breaker: 429 / 5xx
-                   ▼                                  ▼
-        Foundry: gpt-6-luna                Foundry: gpt-6-sol
-        + edu-guardrail-policy             + edu-guardrail-policy
-```
+![Microsoft Foundry Hybrid Guardrail Gateway Architecture](./docs/diagrams/architecture-v2.svg)
 
 ### Azure Built-in Coverage vs. Custom Layer
 
 | Guardrail Need | Built-in Azure / Foundry Coverage | Hybrid Solution |
 | --- | --- | --- |
-| **Core Content Harms** (`Hate`, `Violence`, `Sexual`, `SelfHarm`) | Covered natively by Foundry Content Safety | Enforced via custom Foundry RAI Policy (`edu-guardrail-policy`) + `Microsoft-Decision-1.1` |
+| **Core Content Harms** (`Hate`, `Violence`, `Sexual`, `SelfHarm`) | Covered natively by Foundry Content Safety | Enforced via custom Foundry RAI Policy (`custom-guardrail-policy`, Layer 3) + `Microsoft-Decision-1.1` (Layer 2) |
 | **Prompt Injection & Indirect Attacks** | Covered natively by Foundry Prompt Shields (`Jailbreak`, `Indirect Attack`) | Enforced via custom Foundry RAI Policy + `Microsoft-Decision-1.1` |
 | **Domain-Specific & Custom Policy Categories** | Not covered natively by standard RAI policies | Defined dynamically in `config/categories.json` and classified zero-shot by `Microsoft-Decision-1.1` |
 | **Benign / False-Positive Protection** | Not covered natively | Mark safe categories with `"benign": true` in `config/categories.json` so they always resolve to `allow` even in `block` mode |
@@ -166,7 +145,7 @@ Every APIM response includes these headers:
 - `X-Guardrail-Blocked` — `true` or `false`
 - `X-Guardrail-Confidence` — Calibrated probability (`0.0000`–`1.0000`)
 - `X-Guardrail-Mode` — Effective mode (`annotate` or `block`)
-- `X-Guardrail-Policy` — Active Foundry RAI policy name (`edu-guardrail-policy`)
+- `X-Guardrail-Policy` — Active Foundry RAI policy name (`custom-guardrail-policy`)
 - `X-Guardrail-Latency-Ms` — Guardrail evaluation latency in milliseconds
 - `X-Gateway` — `azure-api-management`
 
@@ -288,7 +267,7 @@ print(res.category, res.confidence, res.action, res.blocked)
 
 Because the guardrail uses **zero-shot calibrated criteria** on `Microsoft-Decision-1.1` (no model retraining required) and loads all categories dynamically from `config/categories.json`, you can add, edit, or remove categories without touching any Python code.
 
-### A. Add, Edit, or Remove a Semantic Category (Layer 3 — `Microsoft-Decision-1.1`)
+### A. Add, Edit, or Remove a Semantic Category (Layer 2 — `Microsoft-Decision-1.1`)
 
 1. **Edit `config/categories.json`** (or point `GUARDRAIL_CATEGORIES_PATH` to your own JSON file):
    ```json
@@ -321,7 +300,7 @@ Because the guardrail uses **zero-shot calibrated criteria** on `Microsoft-Decis
    azd deploy
    ```
 
-### B. Modify Built-in Foundry RAI Policy Filters (Layer 2)
+### B. Modify Built-in Foundry RAI Policy Filters (Layer 3)
 
 To adjust built-in Azure AI Content Safety / Prompt Shield filters (`Hate`, `Sexual`, `Violence`, `Selfharm`, `Jailbreak`, `Indirect Attack`, severity thresholds, or `blocking: true/false`):
 1. Edit `infra/modules/foundry.bicep` (for IaC provisioning) and `build_policy_body()` in `src/foundry_guardrails/foundry_rai.py` (for runtime policy sync / CLI).
@@ -386,8 +365,8 @@ Estimated monthly Azure costs in **East US 2** (USD, pay-as-you-go list rates). 
 | Component | SKU / Plan | Pricing Rate | Notes |
 | --- | --- | --- | --- |
 | **Layer 1: Pre-filter** | In-process Python | **$0** | Deterministic `<1 ms` check; zero API calls or tokens |
-| **Layer 2: Foundry RAI Policy** (`edu-guardrail-policy`) | Included with Foundry | **$0** | Standard Content Safety & Prompt Shields included on Foundry model deployments |
-| **Layer 3: `Microsoft-Decision-1.1`** | `GlobalStandard` | **$0.042 / 1M input tokens** ($0 output) | ~1,120 input tokens/prompt with 10 categories ≈ **$0.047 per 1,000 prompts** |
+| **Layer 2: `Microsoft-Decision-1.1`** | `GlobalStandard` | **$0.042 / 1M input tokens** ($0 output) | ~1,120 input tokens/prompt with 10 categories ≈ **$0.047 per 1,000 prompts** |
+| **Layer 3: Foundry RAI Policy** (`custom-guardrail-policy`) | Included with Foundry | **$0** | Standard Content Safety & Prompt Shields included on Foundry model deployments |
 | **Backend Chat LLM: `gpt-6-luna`** | `GlobalStandard` | **$0.10 / 1M input**, **$0.50 / 1M output** | Assuming ~300 input + 400 output tokens/turn ≈ **$0.23 per 1,000 turns** (blocked prompts incur $0 LLM cost) |
 | **Azure API Management** | `StandardV2` (1 unit, default) | **~$700 / month** | Supports Backend Pools, Circuit Breakers, AI Gateway policies, and VNet integration. Switch `apimSku` to `BasicV2` (~$150/mo) for dev/pilot. |
 | **Azure Container Apps** | Consumption (`0.5 vCPU`, `1 GiB`) | Active: `$0.000024/vCPU-s`, `$0.000003/GiB-s`<br>Idle: `$0.000003/vCPU-s`, `$0.000003/GiB-s` | Free monthly grant: 180K vCPU-s, 360K GiB-s, 2M requests. `minReplicas: 1` (mostly idle) ≈ **$10–$12/mo**; `minReplicas: 0` ≈ **$0/mo** |
@@ -419,8 +398,8 @@ Estimated monthly Azure costs in **East US 2** (USD, pay-as-you-go list rates). 
 - **Azure API Management (`StandardV2`):** `apim-guardrail-<token>` with `/ai/v1` API, Backend Pool `pool-edu-tutor`, Circuit Breakers, and Application Insights diagnostics
 - **Foundry (`AIServices`) Account:** `aif-<token>`
 - **Decision Model Deployment:** `guardrail-decision-1-1` (`Microsoft-Decision-1.1`, version `1`, `GlobalStandard`, 100K TPM)
-- **Backend Chat LLM Deployments:** `gpt-6-luna` and `gpt-6-sol` (`2026-09-22`, `GlobalStandard`, both bound to `raiPolicyName: edu-guardrail-policy`)
-- **Custom Foundry RAI Policy:** `edu-guardrail-policy`
+- **Backend Chat LLM Deployments:** `gpt-6-luna` and `gpt-6-sol` (`2026-09-22`, `GlobalStandard`, both bound to `raiPolicyName: custom-guardrail-policy`)
+- **Custom Foundry RAI Policy:** `custom-guardrail-policy`
 - **Container Registry:** `acr<token>.azurecr.io` (admin user disabled; User-Assigned Managed Identity `AcrPull` RBAC)
 - **Azure Container App (Guardrail Microservice):** `ca-guardrail-<token>` (`/v1/guardrails/evaluate`)
 

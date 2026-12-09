@@ -8,7 +8,7 @@ param tags object = {}
 param accountName string
 
 @description('Custom Foundry RAI policy name')
-param raiPolicyName string = 'edu-guardrail-policy'
+param raiPolicyName string = 'custom-guardrail-policy'
 
 @description('Deployment name for Microsoft-Decision-1.1')
 param decisionDeploymentName string = 'guardrail-decision-1-1'
