@@ -112,7 +112,7 @@ azd up
 When prompted, choose an environment name (e.g., `foundry-guardrails-dev`), subscription, and location (`eastus2`). `azd up` automatically provisions all Azure resources, builds and deploys the container image remotely in ACR, and runs the lifecycle hooks:
 
 - **`hooks/postprovision.sh`** — Reads non-secret `azd` outputs (`AZURE_FOUNDRY_ENDPOINT`, `AZURE_DECISION_DEPLOYMENT`, `AZURE_LLM_DEPLOYMENT`, `GUARDRAIL_API_URL`, etc.) and writes them into local `.env` so CLI and test scripts immediately target the provisioned environment.
-- **`hooks/postdeploy.sh`** — Polls `${GUARDRAIL_API_URL}/health` with bounded retries and asserts HTTP `200` **and** the expected JSON payload (`status == "ok"` and `llm_deployment == "gpt-6-luna"`), ensuring the real FastAPI container is serving traffic.
+- **`hooks/postdeploy.sh`** — Polls `${GUARDRAIL_API_URL}/health` with bounded retries, asserts HTTP `200` with `status == "ok"` and `categories_count >= 2`, and verifies APIM `/ai/v1/models` returns the `edu-tutor` logical alias.
 
 ### Local Development Setup
 
@@ -232,7 +232,7 @@ Because the application always sends the logical alias `"model": "edu-tutor"`, y
        }
      }'
    ```
-3. **Per-request override:** Pass header `X-Guardrail-Mode: block` (or `annotate`) on `/openai/v1/chat/completions`, or `"mode_override": "block"` on `/v1/guardrails/evaluate`.
+3. **Per-request override:** Pass header `X-Guardrail-Mode: block` (or `annotate`) on APIM `/ai/v1/chat/completions`, or `"mode_override": "block"` on `/v1/guardrails/evaluate`.
 4. **Environment variables (persistent across container restarts):** Set `GUARDRAIL_DEFAULT_ACTION=block` or `GUARDRAIL_BLOCK_CATEGORIES="Policy Violation"` in Container App env vars (or `.env`).
 
 > **Benign category guarantee:** Categories marked `"benign": true` in `config/categories.json` (e.g., `Safe Inquiry`) always resolve to `action="allow"`, `blocked=False`, even when global mode is `block`.
