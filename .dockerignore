@@ -1,0 +1,11 @@
+.azure/
+.venv/
+.env
+reports/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.docx
+data/ascend_test_prompts.csv
+config/ascend-categories.json
+*.egg-info/

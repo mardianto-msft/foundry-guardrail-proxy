@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+
+name: foundry-guardrails
+metadata:
+  template: foundry-guardrails@0.1.0
+
+services:
+  guardrail-api:
+    project: .
+    host: containerapp
+    language: python
+    docker:
+      path: ./Dockerfile
+      context: .
+      remoteBuild: true
+
+hooks:
+  postprovision:
+    shell: sh
+    run: ./hooks/postprovision.sh
+  postdeploy:
+    shell: sh
+    run: ./hooks/postdeploy.sh
