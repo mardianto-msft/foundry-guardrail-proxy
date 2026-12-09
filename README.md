@@ -149,6 +149,24 @@ Every APIM response includes these headers:
 - `X-Guardrail-Latency-Ms` — Guardrail evaluation latency in milliseconds
 - `X-Gateway` — `azure-api-management`
 
+### Interactive Live Demo Script
+
+Run the interactive terminal demo connected directly to your APIM AI Gateway (`APIM_OPENAI_BASE_URL` from `.env`):
+
+```bash
+python scripts/demo_chat.py
+```
+
+Inside the interactive prompt, you can type any prompt (including empty input to demo Layer 1) and use live slash commands:
+- `/mode annotate` | `/mode block` | `/mode default` — Toggle per-request guardrail mode on the fly
+- `/model edu-tutor` | `/model edu-primary` | `/model edu-canary` — Switch logical model aliases live
+- `/status` | `/help` | `/quit`
+
+You can also run a single prompt non-interactively:
+```bash
+python scripts/demo_chat.py --prompt "Explain photosynthesis in one sentence." --mode block
+```
+
 ### Quick cURL Examples
 
 ```bash
