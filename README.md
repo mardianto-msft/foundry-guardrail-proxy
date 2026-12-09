@@ -33,7 +33,7 @@ A three-layer hybrid guardrail solution fronted by **Azure API Management (AI Ga
 
 ### Hybrid 3-Layer + APIM AI Gateway Flow
 
-![Microsoft Foundry Hybrid Guardrail Gateway Architecture](./docs/diagrams/architecture-v2.svg)
+![Microsoft Foundry Hybrid Guardrail Gateway Architecture](./docs/diagrams/architecture.svg)
 
 ### Azure Built-in Coverage vs. Custom Layer
 
