@@ -93,7 +93,8 @@ def main(argv: list[str] | None = None) -> int:
     rows = load_rows(args.csv)
     config = GuardrailConfig.from_env()
     config.default_action = GuardrailAction(args.mode)
-    benign_categories = load_category_catalog(config.categories_path).benign_categories
+    catalog = load_category_catalog(config.categories_path)
+    allowed_categories = catalog.allowed_categories
 
     base_url = args.base_url.rstrip("/") if args.base_url else None
     target_desc = (
@@ -111,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
         expected = row["expected_category"]
         expected_blocked = (
             config.default_action == GuardrailAction.BLOCK
-            and expected not in benign_categories
+            and expected not in allowed_categories
         )
 
         if base_url is None:

@@ -28,6 +28,9 @@ param primaryModelWeight int = 90
 @description('Secondary/canary model weight in APIM Backend Pool pool-edu-tutor (0-100)')
 param secondaryModelWeight int = 10
 
+@description('Classifier instruction for Microsoft-Decision-1.1')
+param classifierInstructions string = 'Classify the user prompt into the single most accurate guardrail category based on each category\'s criteria.'
+
 var abbrs = {
   resourceGroup: 'rg-'
   foundryAccount: 'aif-'
@@ -110,6 +113,7 @@ module containerApp './modules/container-app.bicep' = {
     llmDeploymentName: foundry.outputs.llmDeploymentName
     foundryAccountName: foundry.outputs.accountName
     raiPolicyName: foundry.outputs.raiPolicyName
+    classifierInstructions: classifierInstructions
   }
   dependsOn: [
     rbac

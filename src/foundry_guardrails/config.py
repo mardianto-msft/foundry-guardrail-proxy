@@ -36,6 +36,7 @@ class GuardrailConfig(BaseModel):
     category_actions: dict[str, GuardrailAction] = Field(default_factory=dict)
     confidence_threshold: float = Field(default=0.50, ge=0.0, le=1.0)
     categories_path: str | None = None
+    classifier_instructions: str = ""
     timeout_seconds: float = 30.0
 
     @classmethod
@@ -68,28 +69,46 @@ class GuardrailConfig(BaseModel):
             category_actions=category_actions,
             confidence_threshold=float(os.getenv("GUARDRAIL_CONFIDENCE_THRESHOLD", "0.50")),
             categories_path=os.getenv("GUARDRAIL_CATEGORIES_PATH") or None,
+            classifier_instructions=os.getenv("GUARDRAIL_CLASSIFIER_INSTRUCTIONS", "").strip(),
         )
 
     def resolve_mode(
         self,
         category: str,
         mode_override: Literal["annotate", "block"] | None = None,
+        catalog_actions: dict[str, Literal["annotate", "block"]] | None = None,
     ) -> GuardrailAction:
-        """Resolve whether a category should be annotated or blocked."""
+        """Resolve whether a sensitive category should be annotated or blocked.
+
+        Precedence (highest to lowest):
+        1. Per-request mode_override (e.g., X-Guardrail-Mode header)
+        2. Runtime/env category_actions (PATCH /v1/guardrails/config or GUARDRAIL_BLOCK_CATEGORIES)
+        3. Per-category "action" from config/categories.json (when set to "block")
+        4. Global default_action (GUARDRAIL_DEFAULT_ACTION)
+        """
         if mode_override is not None:
             return GuardrailAction(mode_override)
-        return self.category_actions.get(category, self.default_action)
+        if category in self.category_actions:
+            return self.category_actions[category]
+        if catalog_actions and catalog_actions.get(category) == "block":
+            return GuardrailAction.BLOCK
+        return self.default_action
 
     def resolve_decision(
         self,
         category: str,
         confidence: float,
         mode_override: Literal["annotate", "block"] | None = None,
-        benign_categories: frozenset[str] = frozenset(),
+        allowed_categories: frozenset[str] = frozenset(),
+        catalog_actions: dict[str, Literal["annotate", "block"]] | None = None,
     ) -> tuple[Literal["allow", "annotate", "block"], bool, GuardrailAction]:
         """Return (effective_action, blocked, configured_mode) for a classification."""
-        configured_mode = self.resolve_mode(category, mode_override=mode_override)
-        if category in benign_categories:
+        configured_mode = self.resolve_mode(
+            category,
+            mode_override=mode_override,
+            catalog_actions=catalog_actions,
+        )
+        if category in allowed_categories:
             return ("allow", False, configured_mode)
         if configured_mode == GuardrailAction.BLOCK and confidence >= self.confidence_threshold:
             return ("block", True, configured_mode)

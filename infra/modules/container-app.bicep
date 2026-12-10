@@ -46,6 +46,9 @@ param defaultAction string = 'annotate'
 @description('Guardrail confidence threshold')
 param confidenceThreshold string = '0.50'
 
+@description('System instruction passed to Microsoft-Decision-1.1 (sourced from GUARDRAIL_CLASSIFIER_INSTRUCTIONS)')
+param classifierInstructions string = 'Classify the user prompt into the single most accurate guardrail category based on each category\'s criteria.'
+
 var effectiveImage = !empty(imageName)
   ? imageName
   : 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
@@ -132,6 +135,10 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
             {
               name: 'GUARDRAIL_CONFIDENCE_THRESHOLD'
               value: confidenceThreshold
+            }
+            {
+              name: 'GUARDRAIL_CLASSIFIER_INSTRUCTIONS'
+              value: classifierInstructions
             }
           ]
         }

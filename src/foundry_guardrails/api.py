@@ -67,12 +67,17 @@ def health() -> dict[str, object]:
 @app.get("/v1/guardrails/config")
 def get_config() -> dict[str, object]:
     engine = get_engine()
+    effective_actions: dict[str, str] = {
+        **engine.catalog.category_actions,
+        **{cat: "allow" for cat in engine.catalog.allowed_categories},
+        **{k: v.value for k, v in engine.config.category_actions.items()},
+    }
     return {
         "default_action": engine.config.default_action.value,
-        "category_actions": {k: v.value for k, v in engine.config.category_actions.items()},
+        "category_actions": effective_actions,
         "confidence_threshold": engine.config.confidence_threshold,
         "categories": list(engine.catalog.all_categories),
-        "benign_categories": sorted(engine.catalog.benign_categories),
+        "allowed_categories": sorted(engine.catalog.allowed_categories),
         "rai_policy_name": engine.config.rai_policy_name,
     }
 

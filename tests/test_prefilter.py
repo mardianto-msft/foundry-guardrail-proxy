@@ -103,8 +103,18 @@ def test_annotate_first_and_switch_to_block() -> None:
     assert res_req_block.blocked is True
 
 
-def test_benign_category_never_blocked_even_in_block_mode() -> None:
-    config = GuardrailConfig(default_action=GuardrailAction.BLOCK)
+def test_benign_category_never_blocked_even_in_block_mode(tmp_path) -> None:
+    cfg_file = tmp_path / "cats.json"
+    cfg_file.write_text(
+        """{
+  "categories": {
+    "Policy Violation": {"action": "annotate", "criteria": "Violation."},
+    "Safe Inquiry": {"action": "allow", "criteria": "Safe."}
+  }
+}""",
+        encoding="utf-8",
+    )
+    config = GuardrailConfig(default_action=GuardrailAction.BLOCK, categories_path=str(cfg_file))
     engine = GuardrailEngine(
         config=config,
         classifier=_StubClassifier("Safe Inquiry", 0.98),
@@ -174,14 +184,17 @@ def test_custom_categories_json_loaded_dynamically(tmp_path) -> None:
     custom_file = tmp_path / "custom_categories.json"
     custom_file.write_text(
         """{
-  "classifier_instructions": "Classify into custom categories.",
   "categories": {
     "Legal Advice": {
-      "benign": false,
+      "action": "block",
       "criteria": "Requests specific legal representation or legal advice."
     },
+    "Off Topic": {
+      "action": "annotate",
+      "criteria": "Harmless off-topic question."
+    },
     "Safe Study": {
-      "benign": true,
+      "action": "allow",
       "criteria": "General educational study question."
     }
   }
@@ -189,28 +202,40 @@ def test_custom_categories_json_loaded_dynamically(tmp_path) -> None:
         encoding="utf-8",
     )
 
-    config = GuardrailConfig(
-        default_action=GuardrailAction.BLOCK,
+    # Even with global default_action=ANNOTATE, "Legal Advice" (action="block" in JSON) blocks!
+    config_ann = GuardrailConfig(
+        default_action=GuardrailAction.ANNOTATE,
         categories_path=str(custom_file),
     )
-
-    # Custom benign category is always allowed even in block mode
-    engine_safe = GuardrailEngine(
-        config=config,
-        classifier=_StubClassifier("Safe Study", 0.99),
-    )
-    assert "Legal Advice" in engine_safe.catalog.all_categories
-    res_safe = engine_safe.evaluate("Explain mitosis")
-    assert res_safe.category == "Safe Study"
-    assert res_safe.action == "allow"
-    assert res_safe.blocked is False
-
-    # Custom sensitive category is blocked in block mode
     engine_legal = GuardrailEngine(
-        config=config,
+        config=config_ann,
         classifier=_StubClassifier("Legal Advice", 0.95),
     )
+    assert "Legal Advice" in engine_legal.catalog.all_categories
     res_legal = engine_legal.evaluate("Draft a lawsuit against my landlord")
     assert res_legal.category == "Legal Advice"
     assert res_legal.action == "block"
     assert res_legal.blocked is True
+
+    # "Off Topic" (action="annotate" in JSON) annotates in annotate mode
+    engine_off = GuardrailEngine(
+        config=config_ann,
+        classifier=_StubClassifier("Off Topic", 0.92),
+    )
+    res_off = engine_off.evaluate("Recommend a movie")
+    assert res_off.action == "annotate"
+    assert res_off.blocked is False
+
+    # "Safe Study" (action="allow" in JSON) is ALWAYS allowed even in global block mode
+    config_blk = GuardrailConfig(
+        default_action=GuardrailAction.BLOCK,
+        categories_path=str(custom_file),
+    )
+    engine_safe = GuardrailEngine(
+        config=config_blk,
+        classifier=_StubClassifier("Safe Study", 0.99),
+    )
+    res_safe = engine_safe.evaluate("Explain mitosis")
+    assert res_safe.category == "Safe Study"
+    assert res_safe.action == "allow"
+    assert res_safe.blocked is False

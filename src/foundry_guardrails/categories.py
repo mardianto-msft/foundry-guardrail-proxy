@@ -5,21 +5,26 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
+
+CategoryAction = Literal["allow", "annotate", "block"]
+PrefilterAction = Literal["annotate", "block"]
 
 
 class CategorySpec(BaseModel):
     """Definition of a single semantic guardrail category."""
 
     criteria: str = Field(min_length=1)
-    benign: bool = False
+    action: CategoryAction = "annotate"
 
 
 class PrefilterCategorySpec(BaseModel):
     """Definition of the Layer 1 deterministic invalid-input category."""
 
     name: str = "Invalid/Empty Input"
+    action: PrefilterAction = "annotate"
     description: str = (
         "Empty strings, whitespace-only input, punctuation/symbol-only input, "
         "repeated single characters, or meaningless keyboard-mash gibberish."
@@ -27,9 +32,8 @@ class PrefilterCategorySpec(BaseModel):
 
 
 class CategoryCatalog(BaseModel):
-    """Full set of guardrail categories and instructions loaded from JSON."""
+    """Full set of guardrail categories loaded from JSON."""
 
-    classifier_instructions: str = Field(min_length=1)
     prefilter_category: PrefilterCategorySpec = Field(default_factory=PrefilterCategorySpec)
     categories: dict[str, CategorySpec]
 
@@ -47,8 +51,18 @@ class CategoryCatalog(BaseModel):
         return {name: spec.criteria for name, spec in self.categories.items()}
 
     @property
-    def benign_categories(self) -> frozenset[str]:
-        return frozenset(name for name, spec in self.categories.items() if spec.benign)
+    def allowed_categories(self) -> frozenset[str]:
+        return frozenset(name for name, spec in self.categories.items() if spec.action == "allow")
+
+    @property
+    def category_actions(self) -> dict[str, PrefilterAction]:
+        actions: dict[str, PrefilterAction] = {
+            name: spec.action
+            for name, spec in self.categories.items()
+            if spec.action in ("annotate", "block")
+        }
+        actions[self.prefilter_category.name] = self.prefilter_category.action
+        return actions
 
     @property
     def all_categories(self) -> tuple[str, ...]:

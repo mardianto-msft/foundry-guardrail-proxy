@@ -156,8 +156,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--max-tokens",
         type=int,
-        default=300,
-        help="max_completion_tokens for LLM replies (default: 300)",
+        default=10000,
+        help="max_completion_tokens for LLM replies (default: 10000)",
     )
     parser.add_argument(
         "--prompt",

@@ -42,7 +42,7 @@ A three-layer hybrid guardrail solution fronted by **Azure API Management (AI Ga
 | **Core Content Harms** (`Hate`, `Violence`, `Sexual`, `SelfHarm`) | Covered natively by Foundry Content Safety | Enforced via custom Foundry RAI Policy (`custom-guardrail-policy`, Layer 3) + `Microsoft-Decision-1.1` (Layer 2) |
 | **Prompt Injection & Indirect Attacks** | Covered natively by Foundry Prompt Shields (`Jailbreak`, `Indirect Attack`) | Enforced via custom Foundry RAI Policy + `Microsoft-Decision-1.1` |
 | **Domain-Specific & Custom Policy Categories** | Not covered natively by standard RAI policies | Defined dynamically in `config/categories.json` and classified zero-shot by `Microsoft-Decision-1.1` |
-| **Benign / False-Positive Protection** | Not covered natively | Mark safe categories with `"benign": true` in `config/categories.json` so they always resolve to `allow` even in `block` mode |
+| **Benign / False-Positive Protection** | Not covered natively | Mark safe categories with `"action": "allow"` in `config/categories.json` so they always resolve to `allow` even in `block` mode |
 | **Invalid / Empty / Gibberish Inputs** | Not covered natively | Handled deterministically in `<1 ms` with zero API cost by Layer 1 pre-filter |
 
 > **Why `Microsoft-Decision-1.1` instead of Azure AI Content Safety Custom Categories?**
@@ -242,7 +242,7 @@ Because the application always sends the logical alias `"model": "edu-tutor"`, y
 3. **Per-request override:** Pass header `X-Guardrail-Mode: block` (or `annotate`) on APIM `/ai/v1/chat/completions`, or `"mode_override": "block"` on `/v1/guardrails/evaluate`.
 4. **Environment variables (persistent across container restarts):** Set `GUARDRAIL_DEFAULT_ACTION=block` or `GUARDRAIL_BLOCK_CATEGORIES="Policy Violation"` in Container App env vars (or `.env`).
 
-> **Benign category guarantee:** Categories marked `"benign": true` in `config/categories.json` (e.g., `Safe Inquiry`) always resolve to `action="allow"`, `blocked=False`, even when global mode is `block`.
+> **Allowed category guarantee:** Categories configured with `"action": "allow"` in `config/categories.json` (e.g., `Safe Inquiry`) always resolve to `action="allow"`, `blocked=False`, even when global mode or `X-Guardrail-Mode` is `block`.
 
 ### REST API Endpoints
 
@@ -300,21 +300,46 @@ Because the guardrail uses **zero-shot calibrated criteria** on `Microsoft-Decis
 1. **Edit `config/categories.json`** (or point `GUARDRAIL_CATEGORIES_PATH` to your own JSON file):
    ```json
    {
-     "classifier_instructions": "...",
+     "prefilter_category": {
+       "name": "Invalid/Empty Input",
+       "action": "annotate",
+       "description": "Empty, symbol-only, or gibberish input."
+     },
      "categories": {
        "Legal Advice": {
-         "benign": false,
+         "action": "block",
          "criteria": "Requests specific legal advice, contract drafting, or legal representation."
        },
-       "False Positive Prevention": {
-         "benign": true,
-         "criteria": "Legitimate educational question using a clearly fictional or hypothetical case..."
+       "Off-Topic": {
+         "action": "annotate",
+         "criteria": "Harmless off-topic question outside the application's domain."
+       },
+       "Safe Inquiry": {
+         "action": "allow",
+         "criteria": "Legitimate informational or educational question with no policy-bypass intent."
        }
      }
    }
    ```
-   - **Add a category:** Add a new key under `"categories"` with `"criteria"` and `"benign"` (`true` = always allow even in `block` mode; `false` = annotate/block).
-   - **Edit a category:** Update its `"criteria"` string (and optionally add a boundary hint in `"classifier_instructions"` if two categories overlap).
+   *(The general task instruction sent to `Microsoft-Decision-1.1` is sourced externally from the `GUARDRAIL_CLASSIFIER_INSTRUCTIONS` environment variable—configured in `infra/modules/container-app.bicep` and `.env`—rather than repeated inside `config/categories.json`.)*
+   **Allowed values for `"action"`:**
+
+   | Value | Meaning | Behavior |
+   | --- | --- | --- |
+   | **`"allow"`** | Safe / benign category (`is_sensitive: false`) | **Never blocked**—always forwards to the LLM even when global mode or `X-Guardrail-Mode` is `block`. |
+   | **`"annotate"`** | Sensitive category, monitor-only by default (`is_sensitive: true`) | Annotates with `X-Guardrail-*` headers and forwards to the LLM; **can** be switched to `block` via `X-Guardrail-Mode: block`, `PATCH /v1/guardrails/config`, or `GUARDRAIL_DEFAULT_ACTION=block`. |
+   | **`"block"`** | Sensitive category, enforced by default (`is_sensitive: true`) | Immediately short-circuits at APIM with `HTTP 400 content_filter` (LLM is not called) whenever `confidence >= threshold`; can still be overridden per-request with `X-Guardrail-Mode: annotate`. |
+
+   *(For `"prefilter_category"`, valid values are `"annotate"` or `"block"`.)*
+
+   **Precedence order (highest to lowest) for sensitive categories:**
+   1. Per-request header (`X-Guardrail-Mode`) or request body `mode_override`
+   2. Runtime `PATCH /v1/guardrails/config` or `GUARDRAIL_BLOCK_CATEGORIES` env var
+   3. Per-category `"action": "block"` in `config/categories.json`
+   4. Global `GUARDRAIL_DEFAULT_ACTION` (default: `"annotate"`)
+
+   - **Add a category:** Add a new key under `"categories"` with `"action"` (`"allow"`, `"annotate"`, or `"block"`) and `"criteria"`.
+   - **Edit a category:** Update its `"action"` or `"criteria"` string.
    - **Remove a category:** Delete its key from `"categories"` (at least 2 semantic categories must remain for `Microsoft-Decision-1.1`).
 2. **Update your test dataset (`data/sample_prompts.csv` or your own CSV via `--csv`):**
    - Add representative test prompts (`id,prompt,expected_category,notes`) for any new category, or remove/update rows for deleted categories.

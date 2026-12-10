@@ -110,7 +110,8 @@ class GuardrailEngine:
             category=category,
             confidence=confidence,
             mode_override=mode_override,
-            benign_categories=self.catalog.benign_categories,
+            allowed_categories=self.catalog.allowed_categories,
+            catalog_actions=self.catalog.category_actions,
         )
         elapsed_ms = round((perf_counter() - started) * 1000.0, 2)
 
@@ -120,7 +121,7 @@ class GuardrailEngine:
             confidence=confidence,
             action=action,
             blocked=blocked,
-            is_sensitive=category not in self.catalog.benign_categories,
+            is_sensitive=category not in self.catalog.allowed_categories,
             configured_mode=configured_mode.value,
             reason=reason,
             all_scores=all_scores,

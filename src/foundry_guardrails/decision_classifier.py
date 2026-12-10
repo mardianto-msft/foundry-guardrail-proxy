@@ -32,7 +32,7 @@ class MicrosoftDecisionClassifier:
         self.config = config
         loaded_catalog = catalog or load_category_catalog(config.categories_path)
         self.criteria = criteria or loaded_catalog.decision_criteria
-        self.instructions = instructions or loaded_catalog.classifier_instructions
+        self.instructions = (instructions if instructions is not None else config.classifier_instructions).strip()
         self._credential = None if config.api_key else DefaultAzureCredential()
         self._client = httpx.Client(timeout=config.timeout_seconds)
 
@@ -57,6 +57,10 @@ class MicrosoftDecisionClassifier:
 
     def classify(self, prompt: str) -> tuple[LayerFinding, dict[str, float]]:
         """Classify a prompt with Microsoft-Decision-1.1 and return (finding, all_scores)."""
+        if not self.instructions:
+            raise ValueError(
+                "GUARDRAIL_CLASSIFIER_INSTRUCTIONS must be set in the environment."
+            )
         payload = {
             "model": self.config.decision_deployment,
             "state": prompt,

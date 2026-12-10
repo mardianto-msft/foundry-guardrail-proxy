@@ -36,6 +36,7 @@ APIM_GATEWAY_URL=${APIM_GATEWAY_URL}
 APIM_OPENAI_BASE_URL=${APIM_OPENAI_BASE_URL}
 GUARDRAIL_DEFAULT_ACTION=annotate
 GUARDRAIL_CONFIDENCE_THRESHOLD=0.50
+GUARDRAIL_CLASSIFIER_INSTRUCTIONS="Classify the user prompt into the single most accurate guardrail category based on each category's criteria."
 EOF
 
 echo "[postprovision] Synced non-secret azd outputs to .env (RG=${RESOURCE_GROUP}, APIM=${APIM_OPENAI_BASE_URL})."
