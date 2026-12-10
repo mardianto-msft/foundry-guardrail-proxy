@@ -213,12 +213,66 @@ curl -s -X POST "${GUARDRAIL_URL}/v1/guardrails/evaluate" \
 
 ### Seamless Model Switching in APIM
 
-Because the application always sends the logical alias `"model": "edu-tutor"`, you can switch backend models in APIM with **zero application changes**:
+Because the application always calls one fixed APIM URL with the logical alias `"model": "edu-tutor"`, **neither your application nor the Guardrail Container App needs to be modified or redeployed** when you change models or traffic weights. Updates to APIM's Backend Pool (`pool-edu-tutor`) take effect immediately with zero downtime.
 
-- **Canary / Weighted Rollout:** Default weights in `infra/main.bicep` are `primaryModelWeight: 90` (`gpt-6-luna`) and `secondaryModelWeight: 10` (`gpt-6-sol`). Adjust weights in APIM (`pool-edu-tutor`) to shift traffic `90/10` → `50/50` → `0/100`.
-- **Instant Hot-Swap:** Set `primaryModelWeight: 0`, `secondaryModelWeight: 100` (or point `backend-gpt-6-luna` to a newer Foundry deployment) and re-run `azd provision` or update the Backend Pool in the Azure Portal.
-- **Automatic Failover:** Both backends include a **circuit breaker** tripping on 3 consecutive `429` or `5xx` errors within 1 minute (`PT1M`), paired with APIM `<retry>` to automatically fail over to the healthy deployment.
-- **Direct Alias Testing:** You can also target `"model": "edu-primary"` (`gpt-6-luna`) or `"model": "edu-canary"` (`gpt-6-sol`) explicitly during validation.
+You can manage routing in three ways:
+
+#### Option 1: Dynamic Routing via Azure CLI (`az rest` / Helper Script) — Instant, Zero Redeploy
+
+Use the included helper script [`scripts/switch_model_routing.sh`](./scripts/switch_model_routing.sh) to inspect or switch `pool-edu-tutor` live:
+
+```bash
+# Inspect current pool priorities and weights
+./scripts/switch_model_routing.sh show
+
+# 1. Weighted Canary / A-B Rollout (both at Priority 1: e.g., 50% gpt-6-luna / 50% gpt-6-sol)
+./scripts/switch_model_routing.sh canary 50 50
+
+# 2. Instant 100% Hot-Swap to secondary model (keeps primary as Priority 2 warm failover)
+./scripts/switch_model_routing.sh hotswap secondary
+
+# 3. Active-Passive Failover (100% to Priority 1; auto-fails over to Priority 2 on 429/5xx)
+./scripts/switch_model_routing.sh failover primary
+```
+
+Under the hood, the script calls APIM's ARM REST API directly (no `azd provision` needed):
+
+```bash
+SUB="$(azd env get-value AZURE_SUBSCRIPTION_ID)"
+RG="$(azd env get-value AZURE_RESOURCE_GROUP)"
+APIM="$(azd env get-value APIM_NAME)"
+APIM_BASE="/subscriptions/${SUB}/resourceGroups/${RG}/providers/Microsoft.ApiManagement/service/${APIM}"
+
+# Change priority/weight below:
+# - Canary rollout: both priority=1, e.g. weight 50 / 50 (or 90 / 10)
+# - 100% hot-swap / active-passive failover: active backend priority=1, backup priority=2
+az rest --method PUT \
+  --url "https://management.azure.com${APIM_BASE}/backends/pool-edu-tutor?api-version=2024-05-01" \
+  --body "{
+    \"properties\": {
+      \"type\": \"Pool\",
+      \"pool\": {
+        \"services\": [
+          {\"id\": \"${APIM_BASE}/backends/backend-gpt-6-luna\", \"priority\": 1, \"weight\": 50},
+          {\"id\": \"${APIM_BASE}/backends/backend-gpt-6-sol\",  \"priority\": 1, \"weight\": 50}
+        ]
+      }
+    }
+  }"
+```
+
+*(Both backends also have a **circuit breaker** tripping on 3 consecutive `429` or `5xx` errors within 1 minute, paired with APIM `<retry>`, so failover happens automatically. You can also target `"model": "edu-primary"` or `"model": "edu-canary"` directly for isolated validation.)*
+
+#### Option 2: Dynamic Routing via Azure Portal (High-Level)
+
+In the Azure Portal, open your API Management instance (`apim-guardrail-...`), navigate to **Backends**, and edit the **`pool-edu-tutor`** backend pool to adjust each backend's **Priority** and **Weight** (or add/remove backends) and save. Changes apply immediately without restarting any service.
+
+#### Option 3: Onboarding a Brand-New Foundry Model Deployment (Zero App Changes)
+
+To upgrade to a brand-new Foundry model (for example, `gpt-6.1-sol`) without touching your application:
+1. **Deploy the new model** in Microsoft Foundry bound to `custom-guardrail-policy` (via `infra/modules/foundry.bicep` or the Foundry portal/CLI).
+2. **Register an APIM Backend** pointing to `https://<foundry-account>.cognitiveservices.azure.com/openai/deployments/<new-deployment>` with a `429`/`5xx` circuit breaker.
+3. **Add it to `pool-edu-tutor`** at a canary weight (e.g., `10%`), verify latency/quality in Application Insights, then promote it to `Priority 1` (`100%`) and retire the old backend.
 
 ### Switching Between Annotate and Block Modes
 
