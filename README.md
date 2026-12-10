@@ -367,7 +367,8 @@ To adjust built-in Azure AI Content Safety / Prompt Shield filters (`Hate`, `Sex
 
 ### C. Modify Deterministic Invalid/Empty Input Rules (Layer 1)
 
-Edit `src/foundry_guardrails/prefilter.py` (`_KEYBOARD_SEQUENCES`, `_is_keyboard_mash_token`, `check_invalid_input`) and add unit tests in `tests/test_prefilter.py`.
+- **Category name, description, and default action (`"annotate"` or `"block"`):** Edit `"prefilter_category"` in `config/categories.json`.
+- **Detection rules (empty, symbol-only, repeated characters, keyboard mash):** Edit `src/foundry_guardrails/prefilter.py` (`_KEYBOARD_SEQUENCES`, `_is_keyboard_mash_token`, `check_invalid_input`) and add unit tests in `tests/test_prefilter.py`.
 
 ---
 
