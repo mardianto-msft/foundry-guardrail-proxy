@@ -490,7 +490,9 @@ Detailed CSV/JSON reports are written to `reports/test_results_*.csv` and `repor
 
 ## 6. Cost Estimation
 
-Estimated monthly Azure costs in **East US 2** (USD, pay-as-you-go list rates). Actual spend depends on prompt volume, average token length, and whether Container Apps scales to zero when idle.
+Estimated monthly Azure costs in **East US 2** (USD, pay-as-you-go list rates) for the **guardrail gateway and classification layer**. Actual spend depends on prompt volume, average token length, and whether Container Apps scales to zero when idle.
+
+> **Scope note:** Backend chat LLM token costs are excluded from the tables below. `azd up` provisions `gpt-6-luna` and `gpt-6-sol` as pay-per-token (`GlobalStandard`, `$0` when idle) demo targets; in production, chat LLM spend depends on whichever models or PTUs you route to.
 
 ### Unit Pricing Breakdown
 
@@ -499,24 +501,25 @@ Estimated monthly Azure costs in **East US 2** (USD, pay-as-you-go list rates). 
 | **Layer 1: Pre-filter** | In-process Python | **$0** | Deterministic `<1 ms` check; zero API calls or tokens |
 | **Layer 2: `Microsoft-Decision-1.1`** | `GlobalStandard` | **$0.042 / 1M input tokens** ($0 output) | ~1,120 input tokens/prompt with 10 categories ≈ **$0.047 per 1,000 prompts** |
 | **Layer 3: Foundry RAI Policy** (`custom-guardrail-policy`) | Included with Foundry | **$0** | Standard Content Safety & Prompt Shields included on Foundry model deployments |
-| **Backend Chat LLM: `gpt-6-luna`** | `GlobalStandard` | **$0.10 / 1M input**, **$0.50 / 1M output** | Assuming ~300 input + 400 output tokens/turn ≈ **$0.23 per 1,000 turns** (blocked prompts incur $0 LLM cost) |
 | **Azure API Management** | `StandardV2` (1 unit, default) | **~$700 / month** | Supports Backend Pools, Circuit Breakers, AI Gateway policies, and VNet integration. Switch `apimSku` to `BasicV2` (~$150/mo) for dev/pilot. |
 | **Azure Container Apps** | Consumption (`0.5 vCPU`, `1 GiB`) | Active: `$0.000024/vCPU-s`, `$0.000003/GiB-s`<br>Idle: `$0.000003/vCPU-s`, `$0.000003/GiB-s` | Free monthly grant: 180K vCPU-s, 360K GiB-s, 2M requests. `minReplicas: 1` (mostly idle) ≈ **$10–$12/mo**; `minReplicas: 0` ≈ **$0/mo** |
 | **Azure Container Registry** | `Basic` | **$5.00 / month** | ~$0.167/day, includes 10 GiB storage |
 | **Log Analytics + App Insights** | `PerGB2018` (30-day retention) | **~$2.76 / GB ingested** | Low/moderate traffic typically stays **<$5/mo** |
 | **Managed Identities** | System + User-Assigned | **$0** | No charge |
 
-### Estimated Monthly Scenarios
+### Estimated Monthly Scenarios (Guardrail Gateway Only)
 
-| Usage Profile | Monthly Volume | APIM + Container Apps + ACR + Logs | `Microsoft-Decision-1.1` (Guardrail) | Foundry Chat LLMs (`gpt-6-luna` / `gpt-6-sol`) | **Estimated Total / Month** |
-| --- | --- | --- | --- | --- | --- |
-| **Dev / Pilot (`BasicV2` APIM, `minReplicas: 0`)** | 10,000 prompts | ~$156 – $160 | ~$0.50 | ~$2.30 | **~$160 – $165 / mo** |
-| **Standard Pilot (`StandardV2` APIM, `minReplicas: 1`)** | 50,000 prompts | ~$716 – $722 | ~$2.35 | ~$11.50 | **~$730 – $740 / mo** |
-| **Production (`StandardV2` APIM, `1–3` replicas)** | 500,000 prompts | ~$740 – $765 | ~$23.50 | ~$115.00 | **~$880 – $905 / mo** |
+| Usage Profile | Monthly Volume | APIM + Container Apps + ACR + Logs | `Microsoft-Decision-1.1` (Guardrail) | **Estimated Total / Month** |
+| --- | --- | --- | --- | --- |
+| **Dev / Pilot (`BasicV2` APIM, `minReplicas: 0`)** | 10,000 prompts | ~$156 – $160 | ~$0.50 | **~$157 – $161 / mo** |
+| **Standard Pilot (`StandardV2` APIM, `minReplicas: 1`)** | 50,000 prompts | ~$716 – $722 | ~$2.35 | **~$718 – $725 / mo** |
+| **Production (`StandardV2` APIM, `1–3` replicas)** | 500,000 prompts | ~$740 – $765 | ~$23.50 | **~$764 – $789 / mo** |
+
+*(If your organization already operates an Azure API Management instance and reuses it rather than provisioning a dedicated gateway, the incremental guardrail-only cost for Container Apps + ACR + Logs + `Microsoft-Decision-1.1` is approximately **$15–$55 / month** across these volumes.)*
 
 ### Cost Optimization Tips
 - **Scale to zero for dev/demo:** Change `minReplicas: 1` to `minReplicas: 0` in `infra/modules/container-app.bicep` and run `azd provision` to cut idle Container Apps cost to ~$0/month (adds a brief ~2–3s cold start on the first request).
-- **Guardrail savings in `block` mode:** Blocked prompts never reach `gpt-6-luna`, saving ~80% of per-request LLM token cost on rejected traffic.
+- **Guardrail savings in `block` mode:** Blocked prompts never reach your backend chat LLMs, eliminating downstream LLM token spend on rejected traffic.
 - **Trim criteria text:** `Microsoft-Decision-1.1` bills only on input tokens, so keeping category descriptions in `config/categories.json` concise directly lowers per-prompt classification cost.
 
 > *Disclaimer: Estimates are based on public East US 2 pay-as-you-go pricing as of December 2026 and exclude enterprise discounts or regional variations. Use the [Azure Pricing Calculator](https://azure.microsoft.com/pricing/calculator/) for exact budgeting.*
