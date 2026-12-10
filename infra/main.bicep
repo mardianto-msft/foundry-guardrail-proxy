@@ -61,6 +61,7 @@ module foundry './modules/foundry.bicep' = {
     location: location
     tags: tags
     accountName: '${abbrs.foundryAccount}${resourceToken}'
+    projectName: 'guardrails-project'
     raiPolicyName: 'custom-guardrail-policy'
     decisionDeploymentName: 'guardrail-decision-1-1'
     llmDeploymentName: 'gpt-6-luna'
@@ -156,6 +157,8 @@ output AZURE_CONTAINER_REGISTRY_ENDPOINT string = identityAndRegistry.outputs.co
 output AZURE_CONTAINER_REGISTRY_NAME string = identityAndRegistry.outputs.containerRegistryName
 output AZURE_FOUNDRY_ENDPOINT string = foundry.outputs.endpoint
 output AZURE_FOUNDRY_ACCOUNT string = foundry.outputs.accountName
+output AZURE_FOUNDRY_PROJECT_NAME string = foundry.outputs.projectName
+output AZURE_FOUNDRY_PROJECT_ENDPOINT string = foundry.outputs.projectEndpoint
 output AZURE_DECISION_DEPLOYMENT string = foundry.outputs.decisionDeploymentName
 output AZURE_LLM_DEPLOYMENT string = foundry.outputs.llmDeploymentName
 output AZURE_SECONDARY_LLM_DEPLOYMENT string = foundry.outputs.secondaryLlmDeploymentName

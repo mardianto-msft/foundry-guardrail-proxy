@@ -7,6 +7,9 @@ param tags object = {}
 @description('Foundry (AIServices) account name')
 param accountName string
 
+@description('Microsoft Foundry project name')
+param projectName string = 'guardrails-project'
+
 @description('Custom Foundry RAI policy name')
 param raiPolicyName string = 'custom-guardrail-policy'
 
@@ -33,15 +36,36 @@ resource foundryAccount 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
   sku: {
     name: 'S0'
   }
+  identity: {
+    type: 'SystemAssigned'
+  }
   properties: {
+    allowProjectManagement: true
     customSubDomainName: accountName
     publicNetworkAccess: 'Enabled'
+  }
+}
+
+resource foundryProject 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
+  parent: foundryAccount
+  name: projectName
+  location: location
+  tags: tags
+  identity: {
+    type: 'SystemAssigned'
+  }
+  properties: {
+    displayName: projectName
+    description: 'Microsoft Foundry project hosting guardrail and chat LLM deployments.'
   }
 }
 
 resource raiPolicy 'Microsoft.CognitiveServices/accounts/raiPolicies@2025-06-01' = {
   parent: foundryAccount
   name: raiPolicyName
+  dependsOn: [
+    foundryProject
+  ]
   properties: {
     basePolicyName: 'Microsoft.DefaultV2'
     mode: 'Asynchronous_filter'
@@ -180,6 +204,9 @@ resource secondaryLlmDeployment 'Microsoft.CognitiveServices/accounts/deployment
 output accountId string = foundryAccount.id
 output accountName string = foundryAccount.name
 output endpoint string = foundryAccount.properties.endpoint
+output projectId string = foundryProject.id
+output projectName string = foundryProject.name
+output projectEndpoint string = 'https://${accountName}.services.ai.azure.com/api/projects/${foundryProject.name}'
 output raiPolicyName string = raiPolicy.name
 output decisionDeploymentName string = decisionDeployment.name
 output llmDeploymentName string = llmDeployment.name

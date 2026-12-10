@@ -513,7 +513,7 @@ Estimated monthly Azure costs in **East US 2** (USD, pay-as-you-go list rates). 
 `azd up` provisions the following resources in a new resource group `rg-<env-name>`:
 
 - **Azure API Management (`StandardV2`):** `apim-guardrail-<token>` with `/ai/v1` API, Backend Pool `pool-edu-tutor`, Circuit Breakers, and Application Insights diagnostics
-- **Foundry (`AIServices`) Account:** `aif-<token>`
+- **Foundry (`AIServices`) Account & Project:** `aif-<token>` with `allowProjectManagement: true` and Foundry Project `guardrails-project` (exposes account-level model deployments & RAI policy to the project)
 - **Decision Model Deployment:** `guardrail-decision-1-1` (`Microsoft-Decision-1.1`, version `1`, `GlobalStandard`, 100K TPM)
 - **Backend Chat LLM Deployments:** `gpt-6-luna` and `gpt-6-sol` (`2026-09-22`, `GlobalStandard`, both bound to `raiPolicyName: custom-guardrail-policy`)
 - **Custom Foundry RAI Policy:** `custom-guardrail-policy`
