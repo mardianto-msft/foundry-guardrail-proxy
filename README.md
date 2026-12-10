@@ -219,20 +219,20 @@ You can manage routing in three ways:
 
 #### Option 1: Dynamic Routing via Azure CLI (`az rest` / Helper Script) — Instant, Zero Redeploy
 
-Use the included helper script [`scripts/switch_model_routing.sh`](./scripts/switch_model_routing.sh) to inspect or switch `pool-edu-tutor` live:
+Use the included helper script [`scripts/manage_apim_models.sh`](./scripts/manage_apim_models.sh) to inspect or switch `pool-edu-tutor` live:
 
 ```bash
 # Inspect current pool priorities and weights
-./scripts/switch_model_routing.sh show
+./scripts/manage_apim_models.sh show
 
 # 1. Weighted Canary / A-B Rollout (both at Priority 1: e.g., 50% gpt-6-luna / 50% gpt-6-sol)
-./scripts/switch_model_routing.sh canary 50 50
+./scripts/manage_apim_models.sh canary 50 50
 
 # 2. Instant 100% Hot-Swap to secondary model (keeps primary as Priority 2 warm failover)
-./scripts/switch_model_routing.sh hotswap secondary
+./scripts/manage_apim_models.sh hotswap secondary
 
 # 3. Active-Passive Failover (100% to Priority 1; auto-fails over to Priority 2 on 429/5xx)
-./scripts/switch_model_routing.sh failover primary
+./scripts/manage_apim_models.sh failover primary
 ```
 
 Under the hood, the script calls APIM's ARM REST API directly (no `azd provision` needed):
@@ -269,10 +269,19 @@ In the Azure Portal, open your API Management instance (`apim-guardrail-...`), n
 
 #### Option 3: Onboarding a Brand-New Foundry Model Deployment (Zero App Changes)
 
-To upgrade to a brand-new Foundry model (for example, `gpt-6.1-sol`) without touching your application:
-1. **Deploy the new model** in Microsoft Foundry bound to `custom-guardrail-policy` (via `infra/modules/foundry.bicep` or the Foundry portal/CLI).
-2. **Register an APIM Backend** pointing to `https://<foundry-account>.cognitiveservices.azure.com/openai/deployments/<new-deployment>` with a `429`/`5xx` circuit breaker.
-3. **Add it to `pool-edu-tutor`** at a canary weight (e.g., `10%`), verify latency/quality in Application Insights, then promote it to `Priority 1` (`100%`) and retire the old backend.
+To onboard a brand-new Foundry model (for example, `gpt-6.1-sol`) without touching your application, run the automated `onboard` command in [`scripts/manage_apim_models.sh`](./scripts/manage_apim_models.sh):
+
+```bash
+# Deploys gpt-6.1-sol in Foundry (bound to custom-guardrail-policy),
+# creates APIM backend 'backend-gpt-6.1-sol' with a 429/5xx circuit breaker,
+# and adds it to 'pool-edu-tutor' at Priority 1 with weight 10 (canary).
+./scripts/manage_apim_models.sh onboard gpt-6.1-sol 2026-09-29 10 50
+```
+
+What the `onboard` command automates under the hood (3 ARM REST calls — no RBAC changes needed because APIM's Managed Identity already has `Cognitive Services User` at the Foundry account scope):
+1. **Deploy the model in Foundry** (`PUT .../accounts/<foundry>/deployments/<model>`) bound to `raiPolicyName: custom-guardrail-policy` (Layer 3).
+2. **Register the APIM Backend** (`PUT .../backends/backend-<model>`) pointing to `https://<foundry>.cognitiveservices.azure.com/openai/deployments/<model>` with a `429`/`5xx` circuit breaker.
+3. **Add it to `pool-edu-tutor`** (`PUT .../backends/pool-edu-tutor`) at your chosen canary weight while preserving existing pool members. Once validated in Application Insights, promote it to `Priority 1` (`100%`) and retire the old backend.
 
 ### Switching Between Annotate and Block Modes
 
