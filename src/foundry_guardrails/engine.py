@@ -33,6 +33,9 @@ class GuardrailEngine:
             self.config, catalog=self.catalog
         )
 
+    def warmup(self) -> None:
+        self.classifier.warmup()
+
     def close(self) -> None:
         self.classifier.close()
 

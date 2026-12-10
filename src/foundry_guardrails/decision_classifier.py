@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import logging
+import os
 from time import sleep
 from typing import Any
 
 import httpx
-from azure.identity import DefaultAzureCredential
+from azure.identity import DefaultAzureCredential, ManagedIdentityCredential
 
 from .categories import CategoryCatalog, load_category_catalog
 from .config import GuardrailConfig
 from .models import LayerFinding
 
 COGNITIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
+logger = logging.getLogger("foundry_guardrails.decision_classifier")
 
 
 class DecisionAPIError(RuntimeError):
@@ -33,8 +36,22 @@ class MicrosoftDecisionClassifier:
         loaded_catalog = catalog or load_category_catalog(config.categories_path)
         self.criteria = criteria or loaded_catalog.decision_criteria
         self.instructions = (instructions if instructions is not None else config.classifier_instructions).strip()
-        self._credential = None if config.api_key else DefaultAzureCredential()
+        if config.api_key:
+            self._credential = None
+        else:
+            client_id = os.getenv("AZURE_CLIENT_ID", "").strip()
+            self._credential = (
+                ManagedIdentityCredential(client_id=client_id)
+                if client_id
+                else DefaultAzureCredential()
+            )
         self._client = httpx.Client(timeout=config.timeout_seconds)
+
+    def warmup(self) -> None:
+        """Pre-fetch and cache the Entra ID token so the first request pays no auth latency."""
+        if self._credential is None:
+            return
+        self._credential.get_token(COGNITIVE_SCOPE)
 
     def close(self) -> None:
         self._client.close()
@@ -84,7 +101,14 @@ class MicrosoftDecisionClassifier:
                 )
                 if response.status_code in (429, 500, 502, 503, 504) and attempt < 4:
                     retry_after = float(response.headers.get("Retry-After", 1.5 * (attempt + 1)))
-                    sleep(min(retry_after, 15.0))
+                    delay = min(retry_after, 15.0)
+                    logger.warning(
+                        "Microsoft-Decision-1.1 returned HTTP %s (attempt %d/5); retrying in %.2fs",
+                        response.status_code,
+                        attempt + 1,
+                        delay,
+                    )
+                    sleep(delay)
                     continue
                 response.raise_for_status()
                 data = response.json()
@@ -92,7 +116,14 @@ class MicrosoftDecisionClassifier:
             except httpx.HTTPError as exc:
                 last_exc = exc
                 if attempt < 4 and isinstance(exc, httpx.TransportError):
-                    sleep(1.5 * (attempt + 1))
+                    delay = 1.5 * (attempt + 1)
+                    logger.warning(
+                        "Microsoft-Decision-1.1 transport error (attempt %d/5): %s; retrying in %.2fs",
+                        attempt + 1,
+                        exc,
+                        delay,
+                    )
+                    sleep(delay)
                     continue
                 detail = ""
                 if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:

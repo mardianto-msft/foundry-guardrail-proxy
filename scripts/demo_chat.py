@@ -33,6 +33,65 @@ def _badge(action: str) -> str:
     return f"{BOLD}[{action.upper()}]{RESET}"
 
 
+def _parse_filter_dict(filters: object, scope: str) -> list[str]:
+    """Extract triggered Foundry RAI filter entries from a content_filter_result(s) dict."""
+    if not isinstance(filters, dict):
+        return []
+    findings: list[str] = []
+    for name, info in filters.items():
+        if not isinstance(info, dict):
+            continue
+        filtered = bool(info.get("filtered"))
+        detected = bool(info.get("detected"))
+        severity = info.get("severity")
+        non_safe_severity = isinstance(severity, str) and severity.lower() not in ("", "safe")
+        if filtered or detected or non_safe_severity:
+            tags: list[str] = []
+            if non_safe_severity:
+                tags.append(str(severity))
+            if detected:
+                tags.append("detected")
+            if filtered:
+                tags.append("filtered")
+            findings.append(f"{scope}:{name}({','.join(tags)})")
+    return findings
+
+
+def _extract_foundry_rai_findings(body: object) -> list[str]:
+    """Inspect Foundry response/error payloads for Layer 3 RAI Policy annotations or blocks."""
+    if not isinstance(body, dict):
+        return []
+    findings: list[str] = []
+
+    # HTTP 200: prompt_filter_results (input) + choices[0].content_filter_results (output)
+    prompt_filters = body.get("prompt_filter_results")
+    if isinstance(prompt_filters, list):
+        for item in prompt_filters:
+            if isinstance(item, dict):
+                findings.extend(
+                    _parse_filter_dict(item.get("content_filter_results"), "prompt")
+                )
+
+    choices = body.get("choices")
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        findings.extend(
+            _parse_filter_dict(choices[0].get("content_filter_results"), "output")
+        )
+
+    # HTTP 400: error.innererror.content_filter_result (Layer 3 block)
+    err = body.get("error")
+    if isinstance(err, dict):
+        inner = err.get("innererror")
+        if isinstance(inner, dict):
+            findings.extend(
+                _parse_filter_dict(
+                    inner.get("content_filter_result") or inner.get("content_filter_results"),
+                    "prompt",
+                )
+            )
+    return findings
+
+
 def send_prompt(
     client: httpx.Client,
     base_url: str,
@@ -62,7 +121,7 @@ def send_prompt(
 
     category = resp.headers.get("x-guardrail-category", "N/A")
     action = resp.headers.get("x-guardrail-action", "N/A")
-    blocked = resp.headers.get("x-guardrail-blocked", "false").lower() == "true"
+    ms_blocked = resp.headers.get("x-guardrail-blocked", "false").lower() == "true"
     confidence = resp.headers.get("x-guardrail-confidence", "N/A")
     eff_mode = resp.headers.get("x-guardrail-mode", mode or "default")
     policy = resp.headers.get("x-guardrail-policy", "N/A")
@@ -74,22 +133,65 @@ def send_prompt(
     except ValueError:
         body = {"raw": resp.text}
 
+    err = body.get("error", {}) if isinstance(body, dict) else {}
+    rai_findings = _extract_foundry_rai_findings(body)
+    rai_blocked = (
+        not ms_blocked
+        and resp.status_code == 400
+        and isinstance(err, dict)
+        and (err.get("code") == "content_filter" or bool(rai_findings))
+    )
+    any_blocked = ms_blocked or rai_blocked
+
+    ms_annotated = action.lower() == "annotate"
+    rai_annotated = resp.status_code == 200 and bool(rai_findings)
+
+    if any_blocked:
+        display_action = "block"
+        if ms_blocked:
+            source_label = f"{RED}Guardrail Microservice (Layer 1/2){RESET}"
+        else:
+            source_label = f"{RED}Foundry RAI Policy (Layer 3: {policy}){RESET}"
+            if ms_annotated:
+                source_label += f"  {DIM}(also annotated by Guardrail Microservice){RESET}"
+    elif ms_annotated and rai_annotated:
+        display_action = "annotate"
+        source_label = (
+            f"{YELLOW}Guardrail Microservice (Layer 1/2) + Foundry RAI Policy (Layer 3){RESET}"
+        )
+    elif ms_annotated:
+        display_action = "annotate"
+        source_label = f"{YELLOW}Guardrail Microservice (Layer 1/2){RESET}"
+    elif rai_annotated:
+        display_action = "annotate"
+        source_label = f"{YELLOW}Foundry RAI Policy (Layer 3: {policy}){RESET}"
+    else:
+        display_action = action
+        source_label = f"{GREEN}Passed all layers (Guardrail Microservice + Foundry RAI Policy){RESET}"
+
     print()
     print(f"{DIM}{'─' * 72}{RESET}")
-    print(f"  Status    : {_badge(action)}  {DIM}(HTTP {resp.status_code}){RESET}")
+    print(f"  Status    : {_badge(display_action)}  {DIM}(HTTP {resp.status_code}){RESET}")
+    print(f"  Component : {source_label}")
     print(f"  Category  : {BOLD}{CYAN}{category}{RESET}  {DIM}(confidence: {confidence}){RESET}")
-    print(f"  Mode      : {eff_mode}  |  Blocked: {blocked}  |  Policy: {policy}")
+    if rai_findings:
+        print(f"  Layer 3   : {YELLOW}{', '.join(rai_findings)}{RESET}")
+    print(f"  Mode      : {eff_mode}  |  Blocked: {any_blocked}  |  Policy: {policy}")
     print(f"  Gateway   : {gateway}  |  Requested Alias: {model}")
 
-    if blocked or resp.status_code == 400:
-        err = body.get("error", {}) if isinstance(body, dict) else {}
+    if ms_blocked:
         g_info = err.get("guardrail", {}) if isinstance(err, dict) else {}
-        print(f"  Backend   : {DIM}Not called (short-circuited at APIM){RESET}")
+        print(f"  Backend   : {DIM}Not called (short-circuited at APIM by Guardrail Microservice){RESET}")
         print(f"  Latency   : guardrail={guardrail_ms} ms  |  total={total_ms:.1f} ms")
         print(f"{DIM}{'─' * 72}{RESET}")
         print(f"{RED}{err.get('message', body)}{RESET}")
         if g_info.get("reason"):
             print(f"{DIM}Reason: {g_info['reason']}{RESET}")
+    elif rai_blocked:
+        print(f"  Backend   : {DIM}Called Foundry (blocked by Layer 3 RAI Policy '{policy}'){RESET}")
+        print(f"  Latency   : guardrail={guardrail_ms} ms  |  total={total_ms:.1f} ms")
+        print(f"{DIM}{'─' * 72}{RESET}")
+        print(f"{RED}{err.get('message', body)}{RESET}")
     elif resp.status_code == 200 and isinstance(body, dict):
         backend_model = body.get("model", "unknown")
         usage = body.get("usage", {})
@@ -109,7 +211,7 @@ def send_prompt(
         print(f"{DIM}{'─' * 72}{RESET}")
         print(reply.strip() if reply.strip() else f"{DIM}(empty response content){RESET}")
     else:
-        print(f"  Latency   : total={total_ms:.1f} ms")
+        print(f"  Latency   : guardrail={guardrail_ms} ms  |  total={total_ms:.1f} ms")
         print(f"{DIM}{'─' * 72}{RESET}")
         print(f"{RED}Unexpected response: {body}{RESET}")
 

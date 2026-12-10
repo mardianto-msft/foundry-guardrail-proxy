@@ -34,7 +34,15 @@ def get_engine() -> GuardrailEngine:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    get_engine()
+    engine = get_engine()
+    try:
+        engine.warmup()
+        logger.info("Guardrail classifier Entra ID token warmed up at startup.")
+    except Exception as exc:
+        logger.warning(
+            "Guardrail startup token warm-up failed (will retry on first request): %s",
+            exc,
+        )
     yield
     if _engine is not None:
         _engine.close()

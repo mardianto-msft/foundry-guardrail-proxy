@@ -239,3 +239,32 @@ def test_custom_categories_json_loaded_dynamically(tmp_path) -> None:
     assert res_safe.category == "Safe Study"
     assert res_safe.action == "allow"
     assert res_safe.blocked is False
+
+
+def test_classifier_credential_selection_and_warmup(monkeypatch: pytest.MonkeyPatch) -> None:
+    from azure.identity import DefaultAzureCredential, ManagedIdentityCredential
+
+    from foundry_guardrails.decision_classifier import COGNITIVE_SCOPE, MicrosoftDecisionClassifier
+
+    # 1) When AZURE_CLIENT_ID is set, use ManagedIdentityCredential directly
+    monkeypatch.setenv("AZURE_CLIENT_ID", "00000000-0000-0000-0000-000000000001")
+    clf_mi = MicrosoftDecisionClassifier(GuardrailConfig(api_key=""))
+    assert isinstance(clf_mi._credential, ManagedIdentityCredential)
+
+    called_scopes: list[str] = []
+    monkeypatch.setattr(clf_mi._credential, "get_token", lambda scope: called_scopes.append(scope))
+    clf_mi.warmup()
+    assert called_scopes == [COGNITIVE_SCOPE]
+    clf_mi.close()
+
+    # 2) When AZURE_CLIENT_ID is unset, fall back to DefaultAzureCredential
+    monkeypatch.delenv("AZURE_CLIENT_ID", raising=False)
+    clf_default = MicrosoftDecisionClassifier(GuardrailConfig(api_key=""))
+    assert isinstance(clf_default._credential, DefaultAzureCredential)
+    clf_default.close()
+
+    # 3) When api_key is set, no credential is created and warmup is a no-op
+    clf_key = MicrosoftDecisionClassifier(GuardrailConfig(api_key="test-key"))
+    assert clf_key._credential is None
+    clf_key.warmup()
+    clf_key.close()

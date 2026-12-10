@@ -11,7 +11,9 @@ set -euo pipefail
 #   ./scripts/manage_apim_models.sh hotswap secondary                      # 100% to gpt-6-sol (primary kept as P2 backup)
 #   ./scripts/manage_apim_models.sh hotswap primary                        # 100% to gpt-6-luna (secondary kept as P2 backup)
 #   ./scripts/manage_apim_models.sh failover primary                       # Active-passive: P1 primary, P2 secondary on 429/5xx
-#   ./scripts/manage_apim_models.sh onboard gpt-6.1-sol 2026-09-29 10      # Deploy new Foundry model + APIM backend + add to pool (10% weight)
+#   ./scripts/manage_apim_models.sh onboard gpt-6.1-sol 10 50              # Auto-pick latest model version, then onboard at 10% weight
+#   ./scripts/manage_apim_models.sh onboard gpt-6.1-sol --version 2026-09-29 10 50
+#                                                                          # Pin a specific model version explicitly
 
 # -----------------------------------------------------------------------------
 # 1. Resolve Azure resource identifiers from the active azd environment
@@ -77,6 +79,49 @@ EOF
 }
 
 # -----------------------------------------------------------------------------
+# Helper: Resolve model version for onboarding
+# - If a version is supplied (--version or positional), use that value.
+# - Otherwise, query the Foundry account for OpenAI models supporting
+#   GlobalStandard, preferring isDefaultVersion=true and falling back to the
+#   latest version using natural version sorting.
+# -----------------------------------------------------------------------------
+resolve_model_version() {
+  local model_name="$1"
+  local requested_version="${2:-}"
+  if [[ -n "$requested_version" ]]; then
+    echo "$requested_version"
+    return 0
+  fi
+
+  local models_json
+  models_json="$(az cognitiveservices account list-models \
+    --subscription "$SUB" \
+    --resource-group "$RG" \
+    --name "$FOUNDRY_ACCOUNT" \
+    --query "[?name=='${model_name}' && format=='OpenAI'].{version:version,isDefaultVersion:isDefaultVersion,skus:skus[].name}" -o json)"
+
+  python3 - "$models_json" <<'PY'
+import json
+import re
+import sys
+
+def version_key(ver: str):
+    return [(0, int(p)) if p.isdigit() else (1, p) for p in re.split(r"(\d+)", ver)]
+
+rows = [r for r in json.loads(sys.argv[1]) if r.get("version")]
+if not rows:
+    raise SystemExit(1)
+
+global_std = [r for r in rows if "GlobalStandard" in (r.get("skus") or [])]
+candidates = global_std or rows
+
+defaults = [r["version"] for r in candidates if r.get("isDefaultVersion")]
+chosen = sorted(defaults, key=version_key)[-1] if defaults else sorted((r["version"] for r in candidates), key=version_key)[-1]
+print(chosen, end="")
+PY
+}
+
+# -----------------------------------------------------------------------------
 # Helper: Onboard a brand-new Microsoft Foundry model into APIM (3-step flow)
 # -----------------------------------------------------------------------------
 onboard_model() {
@@ -134,7 +179,12 @@ onboard_model() {
     }" \
     --query "{name:name, url:properties.url}" -o table
 
-  # Step 3: Add (or update) the new backend in pool-edu-tutor without removing existing members
+  # Step 3: Add (or update) the new backend in pool-edu-tutor without removing existing members.
+  # Note on routing weights: APIM weights are relative across Priority-1 backends (they do NOT
+  # need to sum to 100), and existing backends' weights are left unchanged.
+  # Traffic share = model_weight / sum(all Priority-1 weights).
+  # Example: if existing P1 backends have weights 90 and 10, onboarding with weight=10 yields
+  # 90/110 (~81.8%), 10/110 (~9.1%), and 10/110 (~9.1%). Priority-2 backends remain 0% backup.
   echo "=== Step 3/3: Adding '${backend_name}' to APIM Backend Pool '${POOL_NAME}' (priority=1, weight=${canary_weight}) ==="
   local current_pool updated_body
   current_pool="$(az rest --method GET --url "$POOL_URL")"
@@ -166,6 +216,121 @@ PY
     --query "properties.pool.services[].{backend:id, priority:priority, weight:weight}" -o table
 
   echo "Onboarded '${model_name}'! Application callers using model='edu-tutor' can now receive traffic with zero code changes."
+}
+
+print_onboard_usage() {
+  cat >&2 <<EOF
+Usage: $0 onboard <model_name> [canary_weight=10] [sku_capacity=50]
+       $0 onboard <model_name> --version <model_version> [canary_weight=10] [sku_capacity=50]
+       $0 onboard <model_name> <model_version> [canary_weight=10] [sku_capacity=50]
+Examples:
+  $0 onboard gpt-6.1-sol 10 50                      # Auto-resolve latest/default version
+  $0 onboard gpt-6.1-sol --version 2026-09-29 10 50 # Pin a specific version
+EOF
+}
+
+parse_onboard_args() {
+  local version_flag=""
+  local positional=()
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --version)
+        if [[ $# -lt 2 || -z "${2:-}" || "$2" == --* ]]; then
+          echo "Error: --version requires a value." >&2
+          exit 1
+        fi
+        version_flag="$2"
+        shift 2
+        ;;
+      --version=*)
+        version_flag="${1#*=}"
+        if [[ -z "$version_flag" ]]; then
+          echo "Error: --version requires a value." >&2
+          exit 1
+        fi
+        shift
+        ;;
+      --help|-h)
+        print_onboard_usage
+        exit 0
+        ;;
+      --*)
+        echo "Unknown onboard flag: $1" >&2
+        exit 1
+        ;;
+      *)
+        positional+=("$1")
+        shift
+        ;;
+    esac
+  done
+
+  if [[ ${#positional[@]} -lt 1 ]]; then
+    print_onboard_usage
+    exit 1
+  fi
+
+  local model_name="${positional[0]}"
+  local rest=("${positional[@]:1}")
+  local requested_version="${version_flag}"
+  local canary_weight="10"
+  local sku_capacity="50"
+
+  if [[ ${#rest[@]} -gt 0 ]]; then
+    if [[ -n "$requested_version" ]]; then
+      canary_weight="${rest[0]:-10}"
+      sku_capacity="${rest[1]:-50}"
+      if [[ ${#rest[@]} -gt 2 ]]; then
+        echo "Too many positional arguments for onboard." >&2
+        exit 1
+      fi
+    else
+      # Backward compatibility:
+      # - If first remaining positional arg is non-numeric, treat it as model_version.
+      # - If numeric, treat it as canary_weight.
+      if [[ ! "${rest[0]}" =~ ^[0-9]+$ ]]; then
+        requested_version="${rest[0]}"
+        canary_weight="${rest[1]:-10}"
+        sku_capacity="${rest[2]:-50}"
+        if [[ ${#rest[@]} -gt 3 ]]; then
+          echo "Too many positional arguments for onboard." >&2
+          exit 1
+        fi
+      else
+        canary_weight="${rest[0]:-10}"
+        sku_capacity="${rest[1]:-50}"
+        if [[ ${#rest[@]} -gt 2 ]]; then
+          echo "Too many positional arguments for onboard." >&2
+          exit 1
+        fi
+      fi
+    fi
+  fi
+
+  if [[ ! "$canary_weight" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Error: canary_weight must be a positive integer (got '${canary_weight}')." >&2
+    exit 1
+  fi
+  if [[ ! "$sku_capacity" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Error: sku_capacity must be a positive integer (got '${sku_capacity}')." >&2
+    exit 1
+  fi
+
+  local model_version
+  model_version="$(resolve_model_version "$model_name" "$requested_version")" || {
+    echo "Unable to resolve a model version for '${model_name}' from Foundry account '${FOUNDRY_ACCOUNT}'." >&2
+    echo "Pass --version <model_version> explicitly, or verify the model name exists in this account/region." >&2
+    exit 1
+  }
+
+  if [[ -n "${requested_version}" ]]; then
+    echo "Using user-specified version '${model_version}' for model '${model_name}'."
+  else
+    echo "Auto-resolved latest/default version '${model_version}' for model '${model_name}'."
+  fi
+
+  onboard_model "$model_name" "$model_version" "$canary_weight" "$sku_capacity"
 }
 
 CMD="${1:-show}"
@@ -210,17 +375,12 @@ case "$CMD" in
 
   onboard)
     # Option 4: Onboard a brand-new Foundry model deployment + APIM backend + add to pool
-    if [[ $# -lt 3 ]]; then
-      echo "Usage: $0 onboard <model_name> <model_version> [canary_weight=10] [sku_capacity=50]" >&2
-      echo "Example: $0 onboard gpt-6.1-sol 2026-09-29 10 50" >&2
-      exit 1
-    fi
-    onboard_model "$2" "$3" "${4:-10}" "${5:-50}"
+    parse_onboard_args "${@:2}"
     ;;
 
   *)
     echo "Unknown command: $CMD" >&2
-    echo "Usage: $0 {show | canary <p_weight> <s_weight> | hotswap primary|secondary | failover primary|secondary | onboard <model> <version> [weight] [capacity]}" >&2
+    echo "Usage: $0 {show | canary <p_weight> <s_weight> | hotswap primary|secondary | failover primary|secondary | onboard <model> [version|--version <version>] [weight] [capacity]}" >&2
     exit 1
     ;;
 esac

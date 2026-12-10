@@ -1,5 +1,7 @@
 .azure/
 .env
+.env.*
+!.env.example
 .venv/
 __pycache__/
 *.pyc
@@ -9,9 +11,15 @@ __pycache__/
 dist/
 build/
 reports/
-apim-design-notes.md
-test_prompts.docx
-test_prompts.md
+
+# Internal / customer-specific files (never commit)
+*.docx
+*-design-notes.md
+*test_prompts*
 specification.md
-data/ascend_test_prompts.csv
-config/ascend-categories.json
+config/*-categories.json
+!config/sample-categories.json
+data/*_test_prompts.csv
+internal/
+private/
+*.local.*

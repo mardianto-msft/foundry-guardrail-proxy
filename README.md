@@ -177,6 +177,14 @@ You can also run a single prompt non-interactively:
 python scripts/demo_chat.py --prompt "Explain photosynthesis in one sentence." --mode block
 ```
 
+Each response in `demo_chat.py` clearly identifies which component annotated or blocked the prompt (`Guardrail Microservice (Layer 1/2)`, `Foundry RAI Policy (Layer 3)`, or both).
+
+> **Expected Guardrail Latency (`X-Guardrail-Latency-Ms`):**
+> - **Steady-state (warm):** typically **~100–130 ms** (Layer 1 pre-filter is `<1 ms`; Layer 2 `Microsoft-Decision-1.1` outputs a single classification token).
+> - **First call after a new deployment or long idle period (~350–600 ms):** even with Container Apps `minReplicas: 1` and startup Entra ID token warm-up, the very first `classify()` call pays two one-time overheads:
+>   1. **Cold outbound TCP/TLS handshake** from the Container App's HTTP client pool to the Foundry endpoint (subsequent calls reuse the keep-alive connection).
+>   2. **Foundry `Microsoft-Decision-1.1` (`GlobalStandard`) prefix & route warm-up** — the first call processes the shared system instructions + category criteria prefix cold, whereas subsequent calls benefit from warm routing and prompt-prefix caching. *(Note: `Microsoft-Decision-1.1` supports `GlobalStandard` and `DataZoneStandard` SKUs only; Provisioned Throughput / PTU is not offered for this model.)*
+
 ### Quick cURL Examples
 
 ```bash
@@ -272,9 +280,16 @@ In the Azure Portal, open your API Management instance (`apim-guardrail-...`), n
 To onboard a brand-new Foundry model (for example, `gpt-6.1-sol`) without touching your application, run the automated `onboard` command in [`scripts/manage_apim_models.sh`](./scripts/manage_apim_models.sh):
 
 ```bash
-# Deploys gpt-6.1-sol in Foundry (bound to custom-guardrail-policy),
-# creates APIM backend 'backend-gpt-6.1-sol' with a 429/5xx circuit breaker,
+# Default behavior (recommended): script auto-resolves the latest/default model version
+# from your Foundry account, then deploys it, creates APIM backend 'backend-gpt-6.1-sol',
 # and adds it to 'pool-edu-tutor' at Priority 1 with weight 10 (canary).
+./scripts/manage_apim_models.sh onboard gpt-6.1-sol 10 50
+
+# Optional override: pin a specific model version explicitly via --version.
+# This is useful for deterministic rollback or reproducible release promotion.
+./scripts/manage_apim_models.sh onboard gpt-6.1-sol --version 2026-09-29 10 50
+
+# Legacy positional format is also still supported:
 ./scripts/manage_apim_models.sh onboard gpt-6.1-sol 2026-09-29 10 50
 ```
 
